@@ -118,6 +118,7 @@ app = "my-onion-site"
 - The top-level check above targets the private health endpoint on port `8081`. It does not route public traffic.
 - `[[restart]] policy = "always"` is important because Fly does not restart Machines just because a health check fails, and the supervisor exits nonzero when Tor or the web server stays unhealthy.
 - Mount a volume at `/var/lib/tor` so generated or provisioned onion keys persist across releases. Provisioned keys belong in `/var/lib/tor/onion` (`hostname`, `hs_ed25519_public_key`, `hs_ed25519_secret_key`) and can come from a downstream image, Fly `[[files]]` entries, or a pre-populated volume; the Tor wrapper fixes their ownership and modes on startup. Do not bake onion keys into this base image.
+- The supervisor's default `STARTUP_GRACE_SECONDS` is 60. If a slow network or host takes longer than that to bootstrap Tor, set `STARTUP_GRACE_SECONDS` in `[env]` so the supervisor does not exit before bootstrap completes. With `[[restart]] policy = "always"` a restart will retry.
 - A consuming repository supplies its own Dockerfile and torrc when it needs single onion mode or performance tuning, and can set `ONION_HOSTNAME` if it wants the supervisor to assert the onion hostname.
 
 ## Configuration

@@ -57,7 +57,9 @@ jobs:
           docker volume create shallot-it-tor >/dev/null
           docker network create shallot-net >/dev/null
 
+          # Give Tor a generous grace period on slow CI networks.
           docker run -d --name shallot-it --network shallot-net \
+            -e STARTUP_GRACE_SECONDS=300 \
             -p 127.0.0.1:8081:8081 \
             -v shallot-it-tor:/var/lib/tor \
             -v "$workdir/site:/srv/site:ro" \
@@ -65,7 +67,7 @@ jobs:
 
           ready=0
           for _ in $(seq 1 120); do
-            code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health || true)"
+            code="$(curl -sS --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health || true)"
             if [ "$code" = "200" ]; then ready=1; break; fi
             sleep 5
           done
@@ -96,8 +98,9 @@ jobs:
             --Log 'notice stdout' >/dev/null
 
           fetched=0
-          for _ in $(seq 1 90); do
-            if curl -sS --socks5-hostname 127.0.0.1:19050 --max-time 30 \
+          deadline=$(( $(date +%s) + 600 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            if curl -sS --socks5-hostname 127.0.0.1:19050 --connect-timeout 5 --max-time 30 \
               -o "$workdir/body" "http://${hostname}/" 2>/dev/null &&
               grep -q 'shallot integration page' "$workdir/body"; then
               fetched=1
