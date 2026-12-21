@@ -176,6 +176,7 @@ struct RunningSupervisor {
     child: Child,
     health_port: u16,
     dir: PathBuf,
+    force_killed: bool,
 }
 
 impl RunningSupervisor {
@@ -235,6 +236,7 @@ impl RunningSupervisor {
             child,
             health_port,
             dir: dir.to_path_buf(),
+            force_killed: false,
         }
     }
 
@@ -245,6 +247,7 @@ impl RunningSupervisor {
                 return status;
             }
             if Instant::now() >= deadline {
+                self.force_killed = true;
                 let _ = self.child.kill();
                 let _ = self.child.wait();
                 panic!("supervisor did not exit within {timeout:?}");
