@@ -1,14 +1,16 @@
 //! Loopback-safe HTTP health server for orchestration probes.
 
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 /// How long a health client may take to send a request or read a response.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
+/// Upper bound on concurrent health connections to avoid resource exhaustion.
+const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 
 /// Shared health flag updated by the supervisor and read by the HTTP server.
 #[derive(Clone, Debug)]
@@ -42,15 +44,19 @@ impl HealthState {
 pub struct HealthServer {
     listener: TcpListener,
     state: HealthState,
+    active: Arc<AtomicUsize>,
 }
 
 impl HealthServer {
     /// Bind the health listener. Binding happens eagerly so bind failures are
     /// reported before child processes start.
     pub fn bind(host: &str, port: u16, state: HealthState) -> io::Result<Self> {
-        let addr = resolve_first(host, port)?;
-        let listener = TcpListener::bind(addr)?;
-        Ok(Self { listener, state })
+        let listener = TcpListener::bind((host, port))?;
+        Ok(Self {
+            listener,
+            state,
+            active: Arc::new(AtomicUsize::new(0)),
+        })
     }
 
     pub fn local_addr(&self) -> io::Result<std::net::SocketAddr> {
@@ -66,10 +72,20 @@ impl HealthServer {
         for incoming in self.listener.incoming() {
             match incoming {
                 Ok(stream) => {
+                    let active = Arc::clone(&self.active);
+                    if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_CONNECTIONS {
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        drop(stream);
+                        continue;
+                    }
                     let state = self.state.clone();
-                    thread::spawn(move || {
-                        let _ = handle_connection(stream, &state);
-                    });
+                    let guard = ActiveGuard(active);
+                    let _ = thread::Builder::new()
+                        .name("shallot-health".to_string())
+                        .spawn(move || {
+                            let _guard = guard;
+                            let _ = handle_connection(stream, &state);
+                        });
                 }
                 Err(err) => {
                     eprintln!("shallot: health server accept error: {err}");
@@ -80,14 +96,14 @@ impl HealthServer {
     }
 }
 
-fn resolve_first(host: &str, port: u16) -> io::Result<std::net::SocketAddr> {
-    let mut addrs = (host, port).to_socket_addrs()?;
-    addrs.next().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::AddrNotAvailable,
-            format!("could not resolve {host}:{port}"),
-        )
-    })
+/// Decrements the active connection counter when a health worker exits,
+/// including if the worker could not be spawned.
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn handle_connection(mut stream: TcpStream, state: &HealthState) -> io::Result<()> {

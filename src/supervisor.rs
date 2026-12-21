@@ -108,10 +108,6 @@ impl ManagedChild {
             }
         }
     }
-
-    fn is_running(&self) -> bool {
-        self.child.is_some()
-    }
 }
 
 fn signal_group(pid: u32, signal: rustix::process::Signal) {
@@ -121,12 +117,11 @@ fn signal_group(pid: u32, signal: rustix::process::Signal) {
 }
 
 /// Terminate children with SIGTERM, wait up to `timeout`, then SIGKILL and
-/// reap any remaining children.
+/// reap any remaining children. Signals are sent to each child's process group
+/// so descendants are cleaned up even if the direct child already exited.
 fn terminate_children(children: &mut [ManagedChild], timeout: Duration) {
     for child in children.iter() {
-        if child.is_running() {
-            signal_group(child.pid, rustix::process::Signal::TERM);
-        }
+        signal_group(child.pid, rustix::process::Signal::TERM);
     }
 
     let deadline = Instant::now() + timeout;
@@ -150,8 +145,8 @@ fn terminate_children(children: &mut [ManagedChild], timeout: Duration) {
     }
 
     for child in children.iter_mut() {
+        signal_group(child.pid, rustix::process::Signal::KILL);
         if let Some(mut proc) = child.child.take() {
-            signal_group(child.pid, rustix::process::Signal::KILL);
             let _ = proc.kill();
             let _ = proc.wait();
         }
@@ -191,6 +186,16 @@ fn check_health(cfg: &Config, tor: &TorChecker) -> Result<(), String> {
 
 /// Run the supervisor. Returns the process exit code.
 pub fn run(cfg: &Config) -> u8 {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    if let Err(err) = signal_hook::flag::register(SIGTERM, Arc::clone(&shutdown)) {
+        eprintln!("shallot: failed to register SIGTERM handler: {err}");
+        return EXIT_SETUP;
+    }
+    if let Err(err) = signal_hook::flag::register(SIGINT, Arc::clone(&shutdown)) {
+        eprintln!("shallot: failed to register SIGINT handler: {err}");
+        return EXIT_SETUP;
+    }
+
     let state = HealthState::new(false);
     let server = match HealthServer::bind(&cfg.health_host, cfg.health_port, state.clone()) {
         Ok(server) => server,
@@ -208,16 +213,6 @@ pub fn run(cfg: &Config) -> u8 {
     );
     let _health_thread = server.spawn();
 
-    let shutdown = Arc::new(AtomicBool::new(false));
-    if let Err(err) = signal_hook::flag::register(SIGTERM, Arc::clone(&shutdown)) {
-        eprintln!("shallot: failed to register SIGTERM handler: {err}");
-        return EXIT_SETUP;
-    }
-    if let Err(err) = signal_hook::flag::register(SIGINT, Arc::clone(&shutdown)) {
-        eprintln!("shallot: failed to register SIGINT handler: {err}");
-        return EXIT_SETUP;
-    }
-
     let mut children = Vec::new();
     match ManagedChild::spawn("tor", &cfg.tor_bin, &cfg.tor_args) {
         Ok(child) => {
@@ -226,7 +221,7 @@ pub fn run(cfg: &Config) -> u8 {
         }
         Err(err) => {
             eprintln!("shallot: failed to start tor ({}): {err}", cfg.tor_bin);
-            return EXIT_UNHEALTHY;
+            return EXIT_SETUP;
         }
     }
 
@@ -247,7 +242,7 @@ pub fn run(cfg: &Config) -> u8 {
         Err(err) => {
             eprintln!("shallot: failed to start web ({}): {err}", cfg.web_bin);
             terminate_children(&mut children, cfg.shutdown_timeout);
-            return EXIT_UNHEALTHY;
+            return EXIT_SETUP;
         }
     }
 

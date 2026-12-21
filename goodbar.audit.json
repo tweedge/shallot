@@ -1152,7 +1152,7 @@
       "why": "Code-comment inconsistencies are empirically common: 1.3 billion AST-level changes across 1,500 systems show which code changes leave comments stale (Wen et al., ICPC 2019, DOI 10.1109/ICPC.2019.00019)."
     }
   ],
-  "generated": "2026-12-21T21:01:31+00:00",
+  "generated": "2026-12-21T21:15:43+00:00",
   "grade": {
     "advisory": {
       "fail": 2,

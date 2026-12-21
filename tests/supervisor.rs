@@ -188,7 +188,7 @@ impl RunningSupervisor {
     ) -> Self {
         let cookie_file = dir.join("control_auth_cookie");
         fs::write(&cookie_file, [0x11u8; 32]).expect("write cookie");
-        let health_port = free_port();
+        let mut health_port = free_port();
         let mut command = Command::new(BINARY);
         command
             .env("TOR_BIN", tor_bin)
@@ -212,7 +212,24 @@ impl RunningSupervisor {
         for (key, value) in extra_env {
             command.env(key, value);
         }
-        let child = command.spawn().expect("spawn shallot supervisor");
+        let mut child = command.spawn().expect("spawn shallot supervisor");
+        // The health port is chosen by binding an ephemeral port and releasing
+        // it; under parallel tests another process could take it between the
+        // two steps. EXIT_SETUP means binding or startup failed before any
+        // child was supervised, so retry with a fresh port.
+        for _ in 0..5 {
+            thread::sleep(Duration::from_millis(25));
+            match child.try_wait().expect("wait newly spawned supervisor") {
+                None => break,
+                Some(status) if status.code() == Some(2) => {
+                    let new_port = free_port();
+                    command.env("HEALTH_PORT", new_port.to_string());
+                    child = command.spawn().expect("respawn shallot supervisor");
+                    health_port = new_port;
+                }
+                Some(_) => break,
+            }
+        }
         Self { child, health_port }
     }
 
@@ -240,6 +257,18 @@ impl RunningSupervisor {
 
 impl Drop for RunningSupervisor {
     fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            if let Some(pid) = rustix::process::Pid::from_raw(self.child.id() as i32) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if matches!(self.child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -417,7 +446,7 @@ fn unhealthy_during_grace_reports_503_then_sigterm_exits_zero() {
         web_port,
         &[
             ("STARTUP_GRACE_SECONDS", "3600".to_string()),
-            ("FAILURE_THRESHOLD", "3".to_string()),
+            ("FAILURE_THRESHOLD", "1".to_string()),
         ],
     );
 
@@ -429,6 +458,14 @@ fn unhealthy_during_grace_reports_503_then_sigterm_exits_zero() {
             Duration::from_secs(15)
         ),
         "health endpoint never reported 503 while unhealthy"
+    );
+
+    // With threshold 1 and a 1s interval, failure would be fatal without
+    // startup grace; wait past a few intervals and confirm it is still alive.
+    thread::sleep(Duration::from_millis(2500));
+    assert!(
+        supervisor.child.try_wait().unwrap().is_none(),
+        "supervisor exited despite being inside startup grace"
     );
 
     supervisor.send_signal(rustix::process::Signal::TERM);

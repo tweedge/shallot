@@ -2,7 +2,7 @@
 
 use crate::config::{normalize_hostname, Config};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::Duration;
@@ -179,16 +179,7 @@ fn send_command(
         if lines.len() >= MAX_REPLY_LINES {
             return Err("tor control reply has too many lines".to_string());
         }
-        let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|err| format!("read tor control reply: {err}"))?;
-        if read == 0 {
-            return Err("tor control connection closed".to_string());
-        }
-        if line.len() > MAX_REPLY_LINE_BYTES {
-            return Err("tor control reply line is too long".to_string());
-        }
+        let line = read_reply_line(reader)?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.len() < 4 {
             return Err(format!("malformed tor control reply: {trimmed:?}"));
@@ -198,7 +189,10 @@ fn send_command(
             return Err(format!("malformed tor control reply code: {trimmed:?}"));
         }
         let separator = rest.as_bytes()[0] as char;
-        if separator != ' ' && separator != '-' && separator != '+' {
+        if separator == '+' {
+            return Err("tor control multiline data replies are not supported".to_string());
+        }
+        if separator != ' ' && separator != '-' {
             return Err(format!(
                 "malformed tor control reply separator: {trimmed:?}"
             ));
@@ -211,6 +205,23 @@ fn send_command(
             return Ok(lines);
         }
     }
+}
+
+/// Read one control reply line without allowing unbounded memory use.
+fn read_reply_line(reader: &mut BufReader<TcpStream>) -> Result<String, String> {
+    let mut line = String::new();
+    let limit = MAX_REPLY_LINE_BYTES as u64 + 2;
+    let read = reader
+        .take(limit)
+        .read_line(&mut line)
+        .map_err(|err| format!("read tor control reply: {err}"))?;
+    if read == 0 {
+        return Err("tor control connection closed".to_string());
+    }
+    if line.len() > MAX_REPLY_LINE_BYTES {
+        return Err("tor control reply line is too long".to_string());
+    }
+    Ok(line)
 }
 
 fn extract_value<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
@@ -338,6 +349,7 @@ mod tests {
         let _ = fs::remove_file(&path);
 
         let missing = unique_temp_file("hostname-missing");
+        fs::remove_file(&missing).expect("remove missing-file fixture");
         assert!(verify_hostname("bbbbbbbb.onion", &missing).is_err());
     }
 

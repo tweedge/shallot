@@ -12,13 +12,38 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// The connection timeout applies to address resolution/connect and the same
 /// duration is applied to socket reads and writes.
 pub fn get_status(host: &str, port: u16, path: &str, timeout: Duration) -> io::Result<u16> {
-    let addr = resolve_first(host, port)?;
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)?;
+    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    if addrs.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrNotAvailable,
+            format!("could not resolve {host}:{port}"),
+        ));
+    }
+    let mut last_err = None;
+    let mut stream = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(connected) => {
+                stream = Some(connected);
+                break;
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    let mut stream = stream.ok_or_else(|| {
+        last_err.unwrap_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                format!("could not resolve {host}:{port}"),
+            )
+        })
+    })?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
 
     let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nUser-Agent: shallot-healthcheck\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: shallot-healthcheck\r\n\r\n",
+        host_header(host, port)
     );
     stream.write_all(request.as_bytes())?;
     stream.flush()?;
@@ -27,14 +52,13 @@ pub fn get_status(host: &str, port: u16, path: &str, timeout: Duration) -> io::R
     parse_status_line(&headers)
 }
 
-fn resolve_first(host: &str, port: u16) -> io::Result<SocketAddr> {
-    let mut addrs = (host, port).to_socket_addrs()?;
-    addrs.next().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::AddrNotAvailable,
-            format!("could not resolve {host}:{port}"),
-        )
-    })
+/// Format the Host header, bracketing IPv6 literals.
+fn host_header(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 /// Read up to the end of the HTTP response headers, or until EOF.
@@ -105,6 +129,13 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread;
+
+    #[test]
+    fn host_header_brackets_ipv6_literals() {
+        assert_eq!(host_header("127.0.0.1", 8080), "127.0.0.1:8080");
+        assert_eq!(host_header("::1", 8080), "[::1]:8080");
+        assert_eq!(host_header("[::1]", 8080), "[::1]:8080");
+    }
 
     #[test]
     fn parses_ok_status_line() {

@@ -47,7 +47,7 @@ Exit behavior:
 - If either child exits unexpectedly, the supervisor logs it, stops the other child with `SIGTERM` (then `SIGKILL` after `SHUTDOWN_TIMEOUT_SECONDS`), and exits `1`.
 - If health checks fail past `STARTUP_GRACE_SECONDS` and `FAILURE_THRESHOLD` consecutive failures, the supervisor logs the reason, stops both children, and exits `1` so the platform restart policy can restart the container.
 - On `SIGTERM` or `SIGINT`, the supervisor forwards termination to both children, waits up to `SHUTDOWN_TIMEOUT_SECONDS`, kills any remaining processes, and exits `0`.
-- Invalid configuration or a failure to bind the health server exits `2`.
+- Setup failures (invalid configuration, failure to bind the health server, or failure to start a child) exit `2`.
 
 ### Tor control requirements
 

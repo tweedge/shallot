@@ -13,6 +13,8 @@ pub const DEFAULT_ONION_HOSTNAME_FILE: &str = "/var/lib/tor/onion/hostname";
 pub const DEFAULT_TORRC: &str = "/etc/tor/torrc";
 /// Default static site root.
 pub const DEFAULT_WEB_ROOT: &str = "/srv/site";
+/// Upper bound for configurable durations to keep Instant arithmetic safe.
+pub const MAX_DURATION_SECONDS: u64 = 86_400 * 30;
 
 /// Error returned when an environment variable cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,9 +113,21 @@ impl Config {
             10,
         )?;
 
-        let onion_hostname = get("ONION_HOSTNAME")
-            .map(|v| normalize_hostname(&v))
-            .filter(|v| !v.is_empty());
+        let onion_hostname = match get("ONION_HOSTNAME") {
+            None => None,
+            Some(raw) if raw.trim().is_empty() => None,
+            Some(raw) => {
+                let normalized = normalize_hostname(&raw);
+                if normalized.is_empty() || normalized.chars().all(|c| c == '.') {
+                    return Err(ConfigError {
+                        name: "ONION_HOSTNAME",
+                        value: raw,
+                        reason: "expected a valid onion hostname",
+                    });
+                }
+                Some(normalized)
+            }
+        };
         let onion_hostname_file = get("ONION_HOSTNAME_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_ONION_HOSTNAME_FILE));
@@ -190,7 +204,11 @@ pub fn split_args(raw: &str) -> Vec<String> {
 /// Normalize an expected onion hostname: trim whitespace, lowercase, and strip
 /// a single trailing dot. Returns an empty string if nothing remains.
 pub fn normalize_hostname(raw: &str) -> String {
-    raw.trim().trim_end_matches('.').to_ascii_lowercase()
+    let trimmed = raw.trim();
+    trimmed
+        .strip_suffix('.')
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase()
 }
 
 fn parse_u16(name: &'static str, value: Option<&str>, default: u16) -> Result<u16, ConfigError> {
@@ -227,11 +245,11 @@ fn parse_positive_u64(
         Some(raw) => raw
             .parse::<u64>()
             .ok()
-            .filter(|v| *v > 0)
+            .filter(|v| *v > 0 && *v <= MAX_DURATION_SECONDS)
             .ok_or_else(|| ConfigError {
                 name,
                 value: raw.to_string(),
-                reason: "expected a positive integer",
+                reason: "expected a positive integer within 30 days",
             }),
     }
 }
@@ -243,11 +261,15 @@ fn parse_nonnegative_u64(
 ) -> Result<u64, ConfigError> {
     match value {
         None => Ok(default),
-        Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError {
-            name,
-            value: raw.to_string(),
-            reason: "expected a non-negative integer",
-        }),
+        Some(raw) => raw
+            .parse::<u64>()
+            .ok()
+            .filter(|v| *v <= MAX_DURATION_SECONDS)
+            .ok_or_else(|| ConfigError {
+                name,
+                value: raw.to_string(),
+                reason: "expected a non-negative integer within 30 days",
+            }),
     }
 }
 
@@ -360,17 +382,23 @@ mod tests {
 
     #[test]
     fn empty_env_values_fall_back_to_defaults() {
-        let cfg = config_from(&[
-            ("TOR_BIN", ""),
-            ("ONION_HOSTNAME", ""),
-            ("ONION_HOSTNAME", "   "),
-        ])
-        .expect("parse");
+        let cfg = config_from(&[("TOR_BIN", ""), ("ONION_HOSTNAME", "")]).expect("parse");
         assert_eq!(cfg.tor_bin, "tor");
+        assert_eq!(cfg.onion_hostname, None);
+
+        let cfg = config_from(&[("ONION_HOSTNAME", "   ")]).expect("parse");
         assert_eq!(cfg.onion_hostname, None);
 
         let cfg = config_from(&[("ONION_HOSTNAME", "  ABC.ONION. ")]).expect("parse");
         assert_eq!(cfg.onion_hostname.as_deref(), Some("abc.onion"));
+    }
+
+    #[test]
+    fn dots_only_onion_hostname_is_rejected() {
+        for raw in [".", "..", "..."] {
+            let err = config_from(&[("ONION_HOSTNAME", raw)]).expect_err("dots-only rejected");
+            assert_eq!(err.name, "ONION_HOSTNAME");
+        }
     }
 
     #[test]
@@ -384,6 +412,8 @@ mod tests {
             ("STARTUP_GRACE_SECONDS", "-1"),
             ("FAILURE_THRESHOLD", "0"),
             ("SHUTDOWN_TIMEOUT_SECONDS", "0"),
+            ("CHECK_INTERVAL_SECONDS", "999999999999"),
+            ("STARTUP_GRACE_SECONDS", "999999999999"),
         ] {
             let err = config_from(&[(name, value)]).expect_err("should reject");
             assert_eq!(err.name, name);
@@ -401,6 +431,7 @@ mod tests {
     #[test]
     fn normalize_hostname_trims_and_lowercases() {
         assert_eq!(normalize_hostname("  ABC.Def.ONION. "), "abc.def.onion");
+        assert_eq!(normalize_hostname("abc.."), "abc.");
         assert_eq!(normalize_hostname(""), "");
     }
 }
