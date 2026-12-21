@@ -1,0 +1,22 @@
+[package]
+name = "shallot"
+version = "0.1.0"
+edition = "2021"
+description = "Supervisor and healthchecker for a static Tor onion service container"
+license = "MIT"
+repository = "https://github.com/tweedge/shallot"
+rust-version = "1.85"
+
+[[bin]]
+name = "shallot"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints.clippy]
+all = "warn"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

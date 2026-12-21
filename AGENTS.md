@@ -1,0 +1,22 @@
+# Agent conventions
+
+## What this repository is
+
+Shallot is a reusable container image for serving a static site as a Tor onion service. It contains C Tor, static-web-server, and a Rust supervisor and healthchecker. It does not contain site content, onion private keys, or Fly deployment configuration for a particular site.
+
+## Rules
+
+- **Keep it simple.** Prefer small explicit modules and boring code over abstraction. The Rust supervisor should have minimal dependencies and no unsafe code.
+- **Secure defaults.** The default torrc must remain a minimally modified Tor configuration and must not enable single onion mode. Single onion overrides belong in the consuming repository.
+- **Loopback only.** Tor control, static-web-server, and any internal health probes should bind to loopback unless a deliberately documented orchestration port is required. Do not expose a public HTTP service from this image.
+- **No secrets in the image.** Onion keys and credentials are mounted at runtime by the consuming deployment.
+- **Standalone and Fly compatible.** Changes must work as a plain container and under Fly.io.
+- **Integration tests in CI.** Container behavior, Tor configuration validation, and supervisor restart behavior need automated coverage in CI.
+- **Formatting and lints.** `cargo fmt --all --check` and `cargo clippy --locked --all-targets -- -D warnings` run in `.github/workflows/ci.yml`.
+- **Tests.** `cargo test --locked --all-targets` runs in CI. Every behavior change needs a test.
+- **Dependencies.** `cargo audit --deny warnings` and `cargo deny check` run in CI, and Dependabot tracks Cargo, Actions, and container updates where applicable.
+- **Workflow security.** zizmor, actionlint, dependency review, gitleaks, and Semgrep run in `.github/workflows/security.yml`. Actions are pinned to commit SHAs and workflows declare least-privilege permissions.
+- **Gates and tests are reviewed.** `.github/CODEOWNERS` covers `.github/`, `src/`, `tests/`, container configuration, and quality gate files.
+- **goodbar audits itself.** `.github/workflows/goodbar.yml` runs the audit on every pull request and fails below grade A. Run `goodbar audit . --write` after gate changes so `goodbar.audit.json` stays current, and run `goodbar audit . --online` locally before pushing.
+- **Pull requests are watched until green.** After opening a pull request, check `gh pr checks <number>` and review failures rather than leaving checks pending. Do not describe work as complete while required checks are failing.
+- **Keep documentation current.** Update this file and the README in the same change when layout, build, test, or deployment behavior changes.

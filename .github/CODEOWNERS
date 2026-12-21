@@ -1,0 +1,14 @@
+# Default owner for everything.
+*                        @tweedge
+
+# Quality gates, workflows, container build, and test oracle.
+/.github/                @tweedge
+/Cargo.toml              @tweedge
+/Cargo.lock              @tweedge
+/Dockerfile              @tweedge
+/deny.toml               @tweedge
+/goodbar.toml            @tweedge
+/goodbar.audit.json      @tweedge
+/src/                    @tweedge
+/tests/                  @tweedge
+/torrc/                  @tweedge

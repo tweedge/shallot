@@ -1,0 +1,5 @@
+# goodbar baseline for a solo-maintained repository. No controls are waived.
+[meta]
+name = "shallot"
+description = "Repository quality gates for the shallot container image."
+profile = "solo"

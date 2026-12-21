@@ -1,0 +1,31 @@
+name: goodbar
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit the gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: tweedge/goodbar@31702ce3a3cc76d3dc138ebd4ea29b821c7d2b43 # v0.2.0
+        with:
+          fail-under: A
+
+      - name: Verify the committed audit has not drifted
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: goodbar verify .
