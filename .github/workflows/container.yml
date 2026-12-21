@@ -1,0 +1,119 @@
+name: container
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: build and integration test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --tag shallot:test .
+
+      - name: Validate default torrc
+        run: docker run --rm --entrypoint /usr/local/bin/run-tor shallot:test --verify-config -f /etc/tor/torrc
+
+      - name: Standalone container integration test
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              docker logs --tail 200 shallot-it >&2 || true
+              docker logs --tail 200 shallot-client >&2 || true
+            fi
+            docker rm -f shallot-it shallot-client >/dev/null 2>&1 || true
+            docker volume rm shallot-it-tor >/dev/null 2>&1 || true
+            docker network rm shallot-net >/dev/null 2>&1 || true
+            rm -rf "$workdir"
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          chmod 0755 "$workdir"
+          mkdir -p "$workdir/site"
+          chmod 0755 "$workdir/site"
+          printf '%s\n' '<!doctype html><title>shallot integration</title><p>shallot integration page</p>' > "$workdir/site/index.html"
+          chmod 0644 "$workdir/site/index.html"
+          : > "$workdir/empty-torrc"
+          chmod 0644 "$workdir/empty-torrc"
+
+          docker volume create shallot-it-tor >/dev/null
+          docker network create shallot-net >/dev/null
+
+          docker run -d --name shallot-it --network shallot-net \
+            -p 127.0.0.1:8081:8081 \
+            -v shallot-it-tor:/var/lib/tor \
+            -v "$workdir/site:/srv/site:ro" \
+            shallot:test >/dev/null
+
+          ready=0
+          for _ in $(seq 1 120); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health || true)"
+            if [ "$code" = "200" ]; then ready=1; break; fi
+            sleep 5
+          done
+          if [ "$ready" != "1" ]; then
+            echo "health endpoint did not become 200" >&2
+            exit 1
+          fi
+
+          hostname="$(docker exec shallot-it sh -c 'cat /var/lib/tor/onion/hostname')"
+          case "$hostname" in
+            *.onion) ;;
+            *) echo "unexpected onion hostname: $hostname" >&2; exit 1 ;;
+          esac
+          echo "onion hostname: $hostname"
+
+          # Run a separate Tor SOCKS client on the same Docker network and
+          # fetch the integration page through the onion service.
+          docker run -d --name shallot-client --network shallot-net \
+            --entrypoint /usr/local/bin/run-tor \
+            --tmpfs /tmp:rw,mode=1777 \
+            -p 127.0.0.1:19050:9050 \
+            -v "$workdir/empty-torrc:/client-torrc:ro" \
+            shallot:test \
+            -f /client-torrc \
+            --SocksPort 0.0.0.0:9050 \
+            --DataDirectory /tmp/tor-client \
+            --RunAsDaemon 0 \
+            --Log 'notice stdout' >/dev/null
+
+          fetched=0
+          for _ in $(seq 1 90); do
+            if curl -sS --socks5-hostname 127.0.0.1:19050 --max-time 30 \
+              -o "$workdir/body" "http://${hostname}/" 2>/dev/null &&
+              grep -q 'shallot integration page' "$workdir/body"; then
+              fetched=1
+              break
+            fi
+            sleep 10
+          done
+          if [ "$fetched" != "1" ]; then
+            echo "onion page did not contain the integration page" >&2
+            exit 1
+          fi
+
+          # Verify graceful SIGTERM shutdown behavior.
+          docker stop --time 30 shallot-it >/dev/null
+          exit_code="$(docker inspect -f '{{.State.ExitCode}}' shallot-it)"
+          if [ "$exit_code" != "0" ]; then
+            echo "expected exit code 0 after SIGTERM, got $exit_code" >&2
+            exit 1
+          fi

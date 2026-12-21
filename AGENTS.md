@@ -4,13 +4,15 @@
 
 Shallot is a reusable container image for serving a static site as a Tor onion service. It contains C Tor, static-web-server, and a Rust supervisor and healthchecker. It does not contain site content, onion private keys, or Fly deployment configuration for a particular site.
 
-The supervisor is a standalone Rust binary (`src/`). Configuration comes from environment variables, and the full contract (defaults, health checks, exit codes, Tor control requirements) is documented in `README.md`. Integration tests in `tests/` use local fake Tor control and web servers and must not require Tor or static-web-server to be installed.
+The supervisor is a standalone Rust binary (`src/`). Configuration comes from environment variables, and the full contract (defaults, health checks, exit codes, Tor control requirements) is documented in `README.md`. Integration tests in `tests/` use local fake Tor control and web servers and must not require Tor or static-web-server to be installed. `tests/image_config.rs` statically checks the default torrc and Dockerfile contract.
+
+Container files: `torrc/torrc` (default torrc copied to `/etc/tor/torrc`), `docker/run-tor.sh` and `docker/run-web.sh` (privilege-dropping wrappers invoked via `TOR_BIN`/`WEB_BIN`), `docker/index.html` (placeholder site page), and `Dockerfile` (multi-stage build with digest-pinned bases and checksum-verified static-web-server). `.github/workflows/container.yml` builds the image and runs a standalone Tor end-to-end integration test, including SIGTERM shutdown.
 
 ## Rules
 
 - **Keep it simple.** Prefer small explicit modules and boring code over abstraction. The Rust supervisor should have minimal dependencies and no unsafe code.
 - **Secure defaults.** The default torrc must remain a minimally modified Tor configuration and must not enable single onion mode. Single onion overrides belong in the consuming repository.
-- **Loopback only.** Tor control, static-web-server, and any internal health probes should bind to loopback unless a deliberately documented orchestration port is required. Do not expose a public HTTP service from this image.
+- **Loopback only.** Tor control, static-web-server, and any internal health probes should bind to loopback unless a deliberately documented orchestration port is required. Do not expose a public HTTP service from this image. The default torrc contract paths and control settings are checked by `tests/image_config.rs`; keep downstream torrc overrides preserving them.
 - **No secrets in the image.** Onion keys and credentials are mounted at runtime by the consuming deployment.
 - **Standalone and Fly compatible.** Changes must work as a plain container and under Fly.io.
 - **Integration tests in CI.** Container behavior, Tor configuration validation, and supervisor restart behavior need automated coverage in CI.
