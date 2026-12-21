@@ -1,17 +1,13 @@
-fn service_name() -> &'static str {
-    "shallot"
-}
+use std::process::ExitCode;
 
-fn main() {
-    println!("{}: supervisor scaffold", service_name());
-}
+fn main() -> ExitCode {
+    let config = match shallot::config::Config::from_env() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("shallot: configuration error: {err}");
+            return ExitCode::from(shallot::supervisor::EXIT_SETUP);
+        }
+    };
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn service_name_is_shallot() {
-        assert_eq!(service_name(), "shallot");
-    }
+    ExitCode::from(shallot::supervisor::run(&config))
 }

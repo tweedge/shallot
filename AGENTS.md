@@ -4,6 +4,8 @@
 
 Shallot is a reusable container image for serving a static site as a Tor onion service. It contains C Tor, static-web-server, and a Rust supervisor and healthchecker. It does not contain site content, onion private keys, or Fly deployment configuration for a particular site.
 
+The supervisor is a standalone Rust binary (`src/`). Configuration comes from environment variables, and the full contract (defaults, health checks, exit codes, Tor control requirements) is documented in `README.md`. Integration tests in `tests/` use local fake Tor control and web servers and must not require Tor or static-web-server to be installed.
+
 ## Rules
 
 - **Keep it simple.** Prefer small explicit modules and boring code over abstraction. The Rust supervisor should have minimal dependencies and no unsafe code.
