@@ -262,6 +262,7 @@ impl RunningSupervisor {
 
 impl Drop for RunningSupervisor {
     fn drop(&mut self) {
+        let mut had_to_kill = false;
         if matches!(self.child.try_wait(), Ok(None)) {
             if let Some(pid) = rustix::process::Pid::from_raw(self.child.id() as i32) {
                 let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
@@ -269,20 +270,26 @@ impl Drop for RunningSupervisor {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
                 if matches!(self.child.try_wait(), Ok(Some(_))) {
-                    return;
+                    break;
                 }
                 thread::sleep(Duration::from_millis(25));
             }
+            if matches!(self.child.try_wait(), Ok(None)) {
+                had_to_kill = true;
+            }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        // If the supervisor had to be SIGKILLed, its children may survive.
-        // Reap them by the pid files the fake scripts wrote.
-        for name in ["tor.pid", "web.pid"] {
-            if let Ok(contents) = fs::read_to_string(self.dir.join(name)) {
-                if let Ok(pid) = contents.trim().parse::<i32>() {
-                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        if had_to_kill {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            // If the supervisor had to be SIGKILLed, its children may survive.
+            // Reap them by the pid files the fake scripts wrote.
+            for name in ["tor.pid", "web.pid"] {
+                if let Ok(contents) = fs::read_to_string(self.dir.join(name)) {
+                    if let Ok(pid) = contents.trim().parse::<i32>() {
+                        if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                            let _ =
+                                rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                        }
                     }
                 }
             }

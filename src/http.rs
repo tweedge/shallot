@@ -9,8 +9,9 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 
 /// Perform a minimal HTTP GET and return the numeric status code.
 ///
-/// The connection timeout applies to address resolution/connect and the same
-/// duration is applied to socket reads and writes.
+/// Resolution uses the standard library resolver (no timeout), so hosts should
+/// normally be literal loopback addresses. The timeout bounds connection
+/// attempts, socket reads, and socket writes.
 pub fn get_status(host: &str, port: u16, path: &str, timeout: Duration) -> io::Result<u16> {
     let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
     if addrs.is_empty() {
