@@ -144,11 +144,13 @@ impl FakeWeb {
 }
 
 /// Write an executable shell script that records its PID and sleeps until
-/// killed, standing in for a long-running child process.
+/// killed, standing in for a long-running child process. The shell stays as the
+/// process instead of execing sleep so /proc/<pid>/cmdline keeps the script's
+/// unique temp path for safe test cleanup.
 fn write_sleeper_script(dir: &Path, name: &str, pid_file: &Path) -> PathBuf {
     let path = dir.join(name);
     let script = format!(
-        "#!/bin/sh\necho $$ > \"{}\"\nexec sleep 300\n",
+        "#!/bin/sh\necho $$ > \"{}\"\nsleep 300\n",
         pid_file.display()
     );
     fs::write(&path, script).expect("write sleeper script");
@@ -176,7 +178,6 @@ struct RunningSupervisor {
     child: Child,
     health_port: u16,
     dir: PathBuf,
-    force_killed: bool,
 }
 
 impl RunningSupervisor {
@@ -236,7 +237,6 @@ impl RunningSupervisor {
             child,
             health_port,
             dir: dir.to_path_buf(),
-            force_killed: false,
         }
     }
 
@@ -247,7 +247,6 @@ impl RunningSupervisor {
                 return status;
             }
             if Instant::now() >= deadline {
-                self.force_killed = true;
                 let _ = self.child.kill();
                 let _ = self.child.wait();
                 panic!("supervisor did not exit within {timeout:?}");
@@ -265,7 +264,6 @@ impl RunningSupervisor {
 
 impl Drop for RunningSupervisor {
     fn drop(&mut self) {
-        let mut had_to_kill = false;
         if matches!(self.child.try_wait(), Ok(None)) {
             if let Some(pid) = rustix::process::Pid::from_raw(self.child.id() as i32) {
                 let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
@@ -277,27 +275,38 @@ impl Drop for RunningSupervisor {
                 }
                 thread::sleep(Duration::from_millis(25));
             }
-            if matches!(self.child.try_wait(), Ok(None)) {
-                had_to_kill = true;
-            }
         }
-        if had_to_kill {
+        if matches!(self.child.try_wait(), Ok(None)) {
             let _ = self.child.kill();
             let _ = self.child.wait();
-            // If the supervisor had to be SIGKILLed, its children may survive.
-            // Reap them by the pid files the fake scripts wrote.
-            for name in ["tor.pid", "web.pid"] {
-                if let Ok(contents) = fs::read_to_string(self.dir.join(name)) {
-                    if let Ok(pid) = contents.trim().parse::<i32>() {
-                        if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-                            let _ =
-                                rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+        // Always attempt to reap fake children: a forced timeout or panic may
+        // have killed the supervisor before it could stop them. The scripts
+        // run from this test's unique temp directory, so checking /proc
+        // command lines avoids signalling a recycled PID.
+        for name in ["tor.pid", "web.pid"] {
+            if let Ok(contents) = fs::read_to_string(self.dir.join(name)) {
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                        if cmdline_references_dir(pid.as_raw_nonzero().get(), &self.dir) {
+                            let _ = rustix::process::kill_process_group(
+                                pid,
+                                rustix::process::Signal::KILL,
+                            );
                         }
                     }
                 }
             }
         }
     }
+}
+
+fn cmdline_references_dir(pid: i32, dir: &Path) -> bool {
+    let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let needle = dir.to_string_lossy();
+    String::from_utf8_lossy(&cmdline).contains(needle.as_ref())
 }
 
 fn wait_for_status(port: u16, path: &str, expected: u16, timeout: Duration) -> bool {
