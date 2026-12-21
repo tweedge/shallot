@@ -5,3 +5,6 @@ tests
 docs
 reports
 *.md
+goodbar.toml
+goodbar.audit.json
+deny.toml

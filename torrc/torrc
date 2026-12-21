@@ -1,0 +1,39 @@
+## Default torrc for shallot.
+##
+## This is a minimal, secure default for serving one static site as a Tor
+## onion service from a container. It is deliberately NOT a single onion
+## service: HiddenServiceSingleHopMode and HiddenServiceNonAnonymousMode are
+## left unset. A consuming image may replace /etc/tor/torrc wholesale (for
+## example, to enable single onion mode or tune performance), but it must
+## keep the control and hidden service contract paths used by the supervisor:
+##
+##   ControlPort 127.0.0.1:9051
+##   CookieAuthentication 1
+##   CookieAuthFile /var/lib/tor/control_auth_cookie
+##   HiddenServiceDir /var/lib/tor/onion
+##   HiddenServicePort 80 127.0.0.1:8080
+##
+## Keep ControlPort and any SocksPort on loopback only, or disabled.
+
+# Stay in the foreground; the supervisor owns the process lifecycle and
+# inherits stdout/stderr for container logs.
+RunAsDaemon 0
+Log notice stdout
+
+# Persistent state and onion service keys live here. In the container image
+# this directory is owned by debian-tor and writable via a volume.
+DataDirectory /var/lib/tor
+
+# Loopback-only control port used by the shallot supervisor for liveness and
+# bootstrap checks. Cookie authentication matches the supervisor's defaults.
+ControlPort 127.0.0.1:9051
+CookieAuthentication 1
+CookieAuthFile /var/lib/tor/control_auth_cookie
+
+# This container only serves the onion service; it does not provide a local
+# SOCKS proxy.
+SocksPort 0
+
+# Forward onion port 80 to the loopback-only static-web-server.
+HiddenServiceDir /var/lib/tor/onion
+HiddenServicePort 80 127.0.0.1:8080

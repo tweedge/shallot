@@ -266,7 +266,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "All 18 action references are pinned to commit SHAs.",
+      "summary": "All 19 action references are pinned to commit SHAs.",
       "tier": "required",
       "title": "Third-party CI actions are pinned to a commit SHA",
       "why": "A mutable tag can be repointed at a compromised commit, and the action then runs with the workflow's token. Unpinned third-party actions are one of the weaknesses that workflow security scanners classify and compare (Fares, Gamage, Baudry, arXiv:2601.14455)."
@@ -292,7 +292,7 @@
         "verify": "goodbar audit . --online"
       },
       "status": "pass",
-      "summary": "All 18 action pins point at the latest release.",
+      "summary": "All 19 action pins point at the latest release.",
       "tier": "recommended",
       "title": "Action pins are up to date",
       "why": "A pinned SHA fixes one problem and creates another: the pin stops moving while security fixes keep landing, and 81.5% of projects keep outdated dependencies (Kula et al., EMSE 2018). Dependabot or Renovate covers the repository, but the templates goodbar copies are embedded in the binary and go stale silently."
@@ -401,7 +401,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "3 CI configuration file(s) found.",
+      "summary": "4 CI configuration file(s) found.",
       "tier": "required",
       "title": "A CI configuration exists",
       "why": "Everything below this line is a gate that does not exist."
@@ -419,10 +419,10 @@
           "file": ".github/workflows/ci.yml"
         },
         {
-          "file": ".github/workflows/goodbar.yml"
+          "file": ".github/workflows/container.yml"
         },
         {
-          "file": ".github/workflows/security.yml"
+          "file": ".github/workflows/goodbar.yml"
         }
       ],
       "how": "Reads the `on:` block of every workflow.",
@@ -434,7 +434,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "3 workflow(s) run on pull requests.",
+      "summary": "4 workflow(s) run on pull requests.",
       "tier": "required",
       "title": "CI runs on pull requests, not only on push",
       "why": "A gate that only runs after merge is a report, not a gate."
@@ -794,8 +794,8 @@
         ],
         "verify": "goodbar audit ."
       },
-      "status": "na",
-      "summary": "No shell scripts found.",
+      "status": "pass",
+      "summary": "2 shell script(s) checked; downloaded artifacts are verified.",
       "tier": "required",
       "title": "Downloaded artifacts are verified before they are executed",
       "why": "An installer that downloads and executes a release artifact without verifying it is an arbitrary-code-execution path; compromised artifacts are one of the vectors in the open-source supply-chain attack taxonomy (Ladisa et al., IEEE S&P 2023, DOI 10.1109/sp46215.2023.10179304)."
@@ -1047,7 +1047,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "3 workflow(s) declare a concurrency group.",
+      "summary": "4 workflow(s) declare a concurrency group.",
       "tier": "recommended",
       "title": "Superseded CI runs are cancelled",
       "why": "Cheap velocity control: pushing twice does not run the slow tier twice."
@@ -1057,7 +1057,9 @@
     "ci": [
       "github-actions"
     ],
-    "incidental_languages": [],
+    "incidental_languages": [
+      "shell"
+    ],
     "languages": [
       "rust"
     ],
@@ -1066,6 +1068,7 @@
     ],
     "workflows": [
       ".github/workflows/ci.yml",
+      ".github/workflows/container.yml",
       ".github/workflows/goodbar.yml",
       ".github/workflows/security.yml"
     ]
@@ -1152,7 +1155,7 @@
       "why": "Code-comment inconsistencies are empirically common: 1.3 billion AST-level changes across 1,500 systems show which code changes leave comments stale (Wen et al., ICPC 2019, DOI 10.1109/ICPC.2019.00019)."
     }
   ],
-  "generated": "2026-12-21T21:28:37+00:00",
+  "generated": "2026-12-21T23:02:34+00:00",
   "grade": {
     "advisory": {
       "fail": 2,
@@ -1181,7 +1184,7 @@
       {
         "id": "security",
         "required_fail": 0,
-        "required_pass": 3,
+        "required_pass": 4,
         "required_unknown": 0,
         "summary": "Static security analysis, secret detection, dependency advisories and installer integrity.",
         "title": "Known-vulnerable code and secrets do not land"
@@ -1221,8 +1224,8 @@
     },
     "required": {
       "fail": 0,
-      "na": 1,
-      "pass": 14,
+      "na": 0,
+      "pass": 15,
       "unknown": 0
     }
   },

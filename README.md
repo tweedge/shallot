@@ -20,10 +20,11 @@ Shallot combines the C Tor daemon, [static-web-server](https://github.com/static
   - `http.rs`: minimal HTTP health client for static-web-server.
   - `health.rs`: orchestration health server (`/health` and `/livez`).
   - `supervisor.rs`: child process lifecycle, health state machine, signals.
-- `tests/`: integration tests using local fake Tor control and web servers; no Tor or static-web-server installation is required.
-- `torrc/`: default secure torrc and documentation for overrides (planned with the container image).
-- `Dockerfile`: runtime image containing Tor, static-web-server, and the supervisor (planned for the next change).
-- `.github/workflows/`: format, lint, build, test, security, and goodbar checks.
+- `tests/`: integration tests using local fake Tor control and web servers; no Tor or static-web-server installation is required; `image_config.rs` checks the torrc and Dockerfile contract.
+- `torrc/torrc`: default secure torrc copied to `/etc/tor/torrc` in the image.
+- `docker/`: small privilege-dropping wrappers for Tor and static-web-server plus the placeholder index page.
+- `Dockerfile`: multi-stage image containing Debian Tor, checksum-verified static-web-server, and the supervisor.
+- `.github/workflows/`: format, lint, build, test, container integration, security, and goodbar checks.
 
 ## Supervisor
 
@@ -54,13 +55,71 @@ Exit behavior:
 The default torrc must enable a control port with cookie authentication and point Tor at the same cookie and hostname paths the supervisor checks. For example:
 
 ```
-ControlPort 9051
+ControlPort 127.0.0.1:9051
 CookieAuthentication 1
 CookieAuthFile /var/lib/tor/control_auth_cookie
 HiddenServiceDir /var/lib/tor/onion
 ```
 
 The supervisor authenticates with `AUTHENTICATE <hex cookie>` from `TOR_CONTROL_COOKIE_FILE` over the loopback control connection. `COOKIE` authentication is used instead of `SAFECOOKIE` because the control port is loopback-only and it keeps the implementation small; the cookie is never logged. `ONION_HOSTNAME` is optional so standalone deployments can generate a fresh onion key and skip the hostname assertion.
+
+## Container image
+
+The image defaults are the supervisor defaults: Tor runs `-f /etc/tor/torrc`, and static-web-server serves `/srv/site` on `127.0.0.1:8080`. The image sets `TOR_BIN=/usr/local/bin/run-tor` and `WEB_BIN=/usr/local/bin/run-web`; these wrappers use `setpriv` so Tor runs as `debian-tor` and static-web-server runs as `www-data`. The supervisor stays root so it can read Tor's control cookie; `/var/lib/tor` is mode `0700` owned by `debian-tor`, so the web server cannot read onion keys. On startup the Tor wrapper fixes ownership and modes on `/var/lib/tor`, which covers root-owned Fly volumes and bind mounts, then drops privileges with no-new-privs before executing Tor.
+
+The runtime contains C Tor from Debian 13 (`trixie`) and static-web-server 2.44.4, downloaded from its GitHub release and verified with a pinned SHA-256 checksum before extraction. Base images are pinned by digest. The image contains no site content beyond a placeholder `/srv/site/index.html`, no onion keys, and no Fly configuration. No public HTTP or HTTPS listener is included; only the private orchestration health port `8081` is exposed. `ONION_HOSTNAME` is unset by default so a standalone container generates a fresh onion key and skips hostname verification.
+
+### torrc overrides
+
+`/etc/tor/torrc` is the minimal default in `torrc/torrc`: foreground, notice logs to stdout, `DataDirectory /var/lib/tor`, `HiddenServiceDir /var/lib/tor/onion`, `HiddenServicePort 80 127.0.0.1:8080`, loopback-only control port `127.0.0.1:9051` with cookie authentication at `/var/lib/tor/control_auth_cookie`, and `SocksPort 0`. It is deliberately not a single onion service; `HiddenServiceSingleHopMode` and `HiddenServiceNonAnonymousMode` are not enabled.
+
+A consuming repository can replace `/etc/tor/torrc` in its own image (`COPY my-torrc /etc/tor/torrc`) or mount one, for example to enable single onion mode or tune performance. Any replacement must keep the control and hidden service contract paths the supervisor checks: `ControlPort 127.0.0.1:9051`, `CookieAuthentication 1`, `CookieAuthFile /var/lib/tor/control_auth_cookie`, `HiddenServiceDir /var/lib/tor/onion`, and a forward from onion port 80 to the web server on `127.0.0.1:8080`. Keep control and SOCKS listeners on loopback or disabled.
+
+### Standalone container
+
+```bash
+docker build -t shallot .
+docker volume create shallot-tor
+docker run --rm \
+  -p 127.0.0.1:8081:8081 \
+  -v shallot-tor:/var/lib/tor \
+  -v ./site:/srv/site:ro \
+  shallot
+```
+
+No public port is needed: the onion service is outbound to the Tor network, and the container does not accept inbound connections for it. Publish `8081` on loopback only if you want a local health probe: `curl http://127.0.0.1:8081/health`. Read the generated onion hostname from the volume (`/var/lib/tor/onion/hostname`) or mount provisioned keys there. The mounted site must be readable by `www-data` (mode `0755` directories and `0644` files on the host is enough).
+
+### Fly.io
+
+The image works as a Fly Machine without any Fly-specific files in this repository. A consuming app can use a configuration like this:
+
+```toml
+app = "my-onion-site"
+
+[[mounts]]
+  source = "tor_data"
+  destination = "/var/lib/tor"
+
+[[restart]]
+  policy = "always"
+
+[checks]
+  [checks.health]
+    type = "http"
+    port = 8081
+    path = "/health"
+    method = "get"
+    grace_period = "3m"
+    interval = "30s"
+    timeout = "10s"
+```
+
+- Do not add `[http_service]` or `[[services]]` sections; there is no public service to route. The onion service connects outbound to Tor.
+- The top-level check above targets the private health endpoint on port `8081`. It does not route public traffic.
+- `[[restart]] policy = "always"` is important because Fly does not restart Machines just because a health check fails, and the supervisor exits nonzero when Tor or the web server stays unhealthy.
+- Mount a volume at `/var/lib/tor` so generated or provisioned onion keys persist across releases. Provisioned keys belong in `/var/lib/tor/onion` (`hostname`, `hs_ed25519_public_key`, `hs_ed25519_secret_key`) and can come from a downstream image, Fly `[[files]]` entries, or a pre-populated volume; the Tor wrapper fixes their ownership and modes on startup. Do not bake onion keys into this base image.
+- The supervisor's default `STARTUP_GRACE_SECONDS` is 60. If a slow network or host takes longer than that to bootstrap Tor, set `STARTUP_GRACE_SECONDS` in `[env]` so the supervisor does not exit before bootstrap completes. With `[[restart]] policy = "always"` a restart will retry.
+- A consuming repository supplies its own Dockerfile and torrc when it needs single onion mode or performance tuning, and can set `ONION_HOSTNAME` if it wants the supervisor to assert the onion hostname.
 
 ## Configuration
 
