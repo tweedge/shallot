@@ -420,9 +420,12 @@ mod tests {
     }
 
     fn unique_temp_file(prefix: &str) -> std::path::PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!("shallot-test-{prefix}-{}-{n}", std::process::id()))
+        tempfile::Builder::new()
+            .prefix(&format!("shallot-test-{prefix}-"))
+            .tempfile()
+            .expect("create temp file")
+            .into_temp_path()
+            .keep()
+            .expect("keep temp file path")
     }
 }
