@@ -137,6 +137,7 @@ fn handle_connection(mut stream: TcpStream, state: &HealthState) -> io::Result<(
 /// Read the request line and return its path. Returns `None` if the request is
 /// missing or malformed.
 fn read_request_path(stream: &mut TcpStream) -> io::Result<Option<String>> {
+    let deadline = std::time::Instant::now() + CLIENT_TIMEOUT;
     let mut buf = Vec::with_capacity(256);
     let mut chunk = [0u8; 256];
     loop {
@@ -146,6 +147,11 @@ fn read_request_path(stream: &mut TcpStream) -> io::Result<Option<String>> {
         if buf.len() > 8 * 1024 {
             return Ok(None);
         }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        stream.set_read_timeout(Some(remaining))?;
         let read = stream.read(&mut chunk)?;
         if read == 0 {
             break;

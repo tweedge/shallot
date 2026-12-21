@@ -175,6 +175,7 @@ fn free_port() -> u16 {
 struct RunningSupervisor {
     child: Child,
     health_port: u16,
+    dir: PathBuf,
 }
 
 impl RunningSupervisor {
@@ -230,7 +231,11 @@ impl RunningSupervisor {
                 Some(_) => break,
             }
         }
-        Self { child, health_port }
+        Self {
+            child,
+            health_port,
+            dir: dir.to_path_buf(),
+        }
     }
 
     fn wait_with_timeout(&mut self, timeout: Duration) -> ExitStatus {
@@ -271,6 +276,17 @@ impl Drop for RunningSupervisor {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // If the supervisor had to be SIGKILLed, its children may survive.
+        // Reap them by the pid files the fake scripts wrote.
+        for name in ["tor.pid", "web.pid"] {
+            if let Ok(contents) = fs::read_to_string(self.dir.join(name)) {
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                    }
+                }
+            }
+        }
     }
 }
 

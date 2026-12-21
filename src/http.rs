@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Maximum response header size we are willing to read.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -19,10 +19,15 @@ pub fn get_status(host: &str, port: u16, path: &str, timeout: Duration) -> io::R
             format!("could not resolve {host}:{port}"),
         ));
     }
+    let deadline = Instant::now() + timeout;
     let mut last_err = None;
     let mut stream = None;
-    for addr in addrs {
-        match TcpStream::connect_timeout(&addr, timeout) {
+    for addr in addrs.into_iter().take(4) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(&addr, remaining) {
             Ok(connected) => {
                 stream = Some(connected);
                 break;
