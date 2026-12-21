@@ -24,7 +24,7 @@ Shallot combines the C Tor daemon, [static-web-server](https://github.com/static
 - `torrc/torrc`: default secure torrc copied to `/etc/tor/torrc` in the image.
 - `docker/`: small privilege-dropping wrappers for Tor and static-web-server plus the placeholder index page.
 - `Dockerfile`: multi-stage image containing Debian Tor, checksum-verified static-web-server, and the supervisor.
-- `.github/workflows/`: format, lint, build, test, container integration, security, and goodbar checks.
+- `.github/workflows/`: format, lint, build, test, container integration, release publishing, security, and goodbar checks.
 
 ## Supervisor
 
@@ -68,6 +68,50 @@ The supervisor authenticates with `AUTHENTICATE <hex cookie>` from `TOR_CONTROL_
 The image defaults are the supervisor defaults: Tor runs `-f /etc/tor/torrc`, and static-web-server serves `/srv/site` on `127.0.0.1:8080`. The image sets `TOR_BIN=/usr/local/bin/run-tor` and `WEB_BIN=/usr/local/bin/run-web`; these wrappers use `setpriv` so Tor runs as `debian-tor` and static-web-server runs as `www-data`. The supervisor stays root so it can read Tor's control cookie; `/var/lib/tor` is mode `0700` owned by `debian-tor`, so the web server cannot read onion keys. On startup the Tor wrapper fixes ownership and modes on `/var/lib/tor`, which covers root-owned Fly volumes and bind mounts, then drops privileges with no-new-privs before executing Tor.
 
 The runtime contains C Tor from Debian 13 (`trixie`) and static-web-server 2.44.4, downloaded from its GitHub release and verified with a pinned SHA-256 checksum before extraction. Base images are pinned by digest. The image contains no site content beyond a placeholder `/srv/site/index.html`, no onion keys, and no Fly configuration. No public HTTP or HTTPS listener is included; only the private orchestration health port `8081` is exposed. `ONION_HOSTNAME` is unset by default so a standalone container generates a fresh onion key and skips hostname verification.
+
+### Releases and container images
+
+Tagged releases are published to GitHub Container Registry as `ghcr.io/tweedge/shallot`. Pushing a semver tag such as `v1.2.3` runs `.github/workflows/release.yml`, which builds a multi-architecture image for `linux/amd64` and `linux/arm64` and pushes it with these tags:
+
+- `1.2.3` (full version)
+- `1.2` and `1` (moving minor and major aliases)
+- `latest` (stable releases only)
+- `sha-<short-sha>` (the tagged commit)
+
+Pre-release tags such as `v2.0.0-rc.1` publish the full version tag (`2.0.0-rc.1`) and the `sha-<short-sha>` tag, but do not move `latest` or the major/minor aliases; the GitHub release is marked as a pre-release. The workflow creates a GitHub release for the tag and attaches per-architecture SPDX SBOMs named `shallot-<git-tag>-amd64.spdx.json` and `shallot-<git-tag>-arm64.spdx.json` (for example `shallot-v1.2.3-amd64.spdx.json`). BuildKit also attaches SBOM and provenance attestations to the published image index.
+
+The package is linked to this repository through the `org.opencontainers.image.source` label, and is expected to be public. GHCR creates new packages private by default; if `ghcr.io/tweedge/shallot` is not anonymously pullable after the first release, open the package settings page, find the Danger Zone, and change visibility to Public. The release workflow's `GITHUB_TOKEN` cannot change package visibility, so this is a one-time manual step. Pulling a public package needs no login; for a private package, authenticate with `docker login ghcr.io` and a token that has `read:packages`.
+
+The maintainer-facing aliases (`1.2`, `1`, `latest`) and even full version tags are mutable registry tags. For reproducible consumers, pin an immutable digest. Resolve the multi-architecture index digest for a release tag with:
+
+```bash
+docker buildx imagetools inspect ghcr.io/tweedge/shallot:1.2.3
+```
+
+The `Digest:` line is the multi-architecture index digest, which is the value to pin for downstream images so Docker can select the right `linux/amd64` or `linux/arm64` image for the platform building or running the container. `docker buildx imagetools inspect ghcr.io/tweedge/shallot:1.2.3 --format '{{.Manifest.Digest}}'` prints just the index digest. If you already pulled the image, `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/tweedge/shallot:1.2.3` shows the digest Docker recorded for the pulled architecture's manifest; that digest works too, but only on the matching platform. GitHub also lists image digests on the package's version page and in the `ghcr.io/tweedge/shallot@sha256:...` reference printed by `docker pull`.
+
+A downstream image can use the published image as its base, add site content and overrides, and pin both the version tag and the digest:
+
+```dockerfile
+FROM ghcr.io/tweedge/shallot:1.2.3@sha256:<index-digest>
+
+COPY site/ /srv/site/
+COPY torrc/torrc /etc/tor/torrc
+```
+
+The pinned digest is what makes the build reproducible; keep the tag alongside it for readability and for tools that reason about versions. Dependabot's `docker` ecosystem can track `FROM` lines and open pull requests when the digest changes, and the same digest can be used directly with `docker run` or `docker pull`:
+
+```bash
+docker pull ghcr.io/tweedge/shallot:1.2.3
+docker volume create shallot-tor
+docker run --rm \
+  -p 127.0.0.1:8081:8081 \
+  -v shallot-tor:/var/lib/tor \
+  -v ./site:/srv/site:ro \
+  ghcr.io/tweedge/shallot:1.2.3
+```
+
+`COPY` preserves read permissions from the build context, so make sure added site files are readable by `www-data` (`0644` files and `0755` directories, the usual defaults). Any replacement torrc must keep the contract paths checked by the supervisor and tests; see the next section.
 
 ### torrc overrides
 
