@@ -95,11 +95,7 @@ fn dockerfile_only_exposes_private_health_port() {
         }
         exposed.extend(words.map(str::to_owned));
     }
-    assert_eq!(
-        exposed,
-        vec!["8081"],
-        "unexpected EXPOSE ports: {exposed:?}"
-    );
+    assert_eq!(exposed.len(), 1, "unexpected EXPOSE ports: {exposed:?}");
     for port in exposed {
         let (number, protocol) = port.split_once('/').unwrap_or((&port, "tcp"));
         assert_eq!(number, "8081");
