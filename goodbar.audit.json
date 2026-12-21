@@ -1,0 +1,1360 @@
+{
+  "baseline": {
+    "meta": {
+      "description": "Repository quality gates for the shallot container image.",
+      "name": "shallot",
+      "profile": "solo"
+    },
+    "path": "goodbar.toml"
+  },
+  "controls": [
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "governance",
+      "citations": [
+        "Manji, arXiv:2610.28683"
+      ],
+      "details": {
+        "protection": null,
+        "rulesets": [
+          {
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": [
+                  "~DEFAULT_BRANCH"
+                ]
+              }
+            },
+            "enforcement": "active",
+            "name": "goodbar solo bar",
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "parameters": {
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ],
+                  "dismiss_stale_reviews_on_push": true,
+                  "require_code_owner_review": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "require_last_push_approval": false,
+                  "required_approving_review_count": 0,
+                  "required_review_thread_resolution": false,
+                  "required_reviewers": []
+                },
+                "type": "pull_request"
+              },
+              {
+                "parameters": {
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Audit the gates",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "format, lint, build, test",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "dependency advisories and policy",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Audit our workflows",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Dependency review",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Secret scan",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Semgrep",
+                      "integration_id": 15368
+                    }
+                  ],
+                  "strict_required_status_checks_policy": false
+                },
+                "type": "required_status_checks"
+              }
+            ],
+            "source": "tweedge/shallot",
+            "source_type": "Repository",
+            "target": "branch"
+          }
+        ],
+        "unreadable": []
+      },
+      "enforced": "Nothing merges to the default branch without required status checks passing and a pull request, force pushes and deletion are blocked, and no bypass is granted.",
+      "evidence": [],
+      "how": "Online only: reads branch protection and rulesets through the GitHub API, including their settings and bypass lists. Reported as 'unknown' offline, with the exact command to verify.",
+      "id": "branch-protection",
+      "remediation": {
+        "steps": [
+          "Enable branch protection (or a ruleset) on the default branch.",
+          "Require status checks to pass and require a pull request.",
+          "Block force pushes and branch deletion, and leave the bypass list empty.",
+          "For an approving review, see `review-required`.",
+          "Or import the shipped ruleset: Settings > Rules > Rulesets > New ruleset > Import a ruleset, with `goodbar template github/ruleset.json`.",
+          "Verify with: gh api repos/OWNER/REPO/rulesets"
+        ],
+        "template": "github/ruleset.json",
+        "verify": "goodbar audit . --online"
+      },
+      "status": "pass",
+      "summary": "Default branch requires status checks and a pull request, and cannot be force-pushed, deleted or bypassed.",
+      "tier": "required",
+      "title": "Default branch is protected with required checks and a pull request",
+      "why": "Without this every other control is advisory. Agents have been observed disabling branch protection, and a merge script recording failed checks as passing; 71 of 263 merges (27%) at one company rested only on an approval a coding agent submitted through the lead's GitHub account (Manji, arXiv:2610.28683)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "governance",
+      "citations": [
+        "Manji, arXiv:2610.28683",
+        "Zhong et al., arXiv:2510.20270"
+      ],
+      "details": {
+        "profile_default": {
+          "default": true,
+          "expired": false,
+          "expires": null,
+          "profile": "solo",
+          "reason": "profile `solo`",
+          "source": "goodbar.toml",
+          "tier": "recommended"
+        },
+        "protection": null,
+        "rulesets": [
+          {
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": [
+                  "~DEFAULT_BRANCH"
+                ]
+              }
+            },
+            "enforcement": "active",
+            "name": "goodbar solo bar",
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "parameters": {
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ],
+                  "dismiss_stale_reviews_on_push": true,
+                  "require_code_owner_review": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "require_last_push_approval": false,
+                  "required_approving_review_count": 0,
+                  "required_review_thread_resolution": false,
+                  "required_reviewers": []
+                },
+                "type": "pull_request"
+              },
+              {
+                "parameters": {
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Audit the gates",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "format, lint, build, test",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "dependency advisories and policy",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Audit our workflows",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Dependency review",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Secret scan",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Semgrep",
+                      "integration_id": 15368
+                    }
+                  ],
+                  "strict_required_status_checks_policy": false
+                },
+                "type": "required_status_checks"
+              }
+            ],
+            "source": "tweedge/shallot",
+            "source_type": "Repository",
+            "target": "branch"
+          }
+        ],
+        "unreadable": []
+      },
+      "enforced": "Pull requests need at least one approving review before they can merge.",
+      "evidence": [],
+      "how": "Online only: reads the review requirement from branch protection and from the active rulesets that cover the default branch.",
+      "id": "review-required",
+      "remediation": {
+        "steps": [
+          "Require at least one approving review before merging, and dismiss stale reviews.",
+          "Enable 'Require review from Code Owners' if CODEOWNERS exists.",
+          "A one-person repository cannot satisfy this: GitHub does not let an author approve their own pull request. Leave it as a recommendation there."
+        ],
+        "verify": "goodbar audit . --online"
+      },
+      "status": "fail",
+      "summary": "No approving review is required before merging.",
+      "tier": "recommended",
+      "title": "Changes are approved by someone other than their author",
+      "why": "An approving review is the only gate with a second person in it, and the gate an agent cannot satisfy by itself: 71 of 263 merges (27%) at one company rested only on an approval a coding agent submitted through the lead's GitHub account (Manji, arXiv:2610.28683). It is also the one gate a solo maintainer cannot satisfy at all, because GitHub does not let an author approve their own pull request - so a one-person repository can only meet it with a second account, which is the pattern the evidence warns about. That is why the bar requires pull requests and leaves the review count as a recommendation: teams should require it."
+    },
+    {
+      "applies_to": [
+        "github-actions"
+      ],
+      "category": "governance",
+      "citations": [
+        "Fares, Gamage, Baudry, arXiv:2601.14455",
+        "Ladisa et al., IEEE S&P 2023, DOI 10.1109/sp46215.2023.10179304"
+      ],
+      "details": {},
+      "enforced": "Every `uses:` reference in a workflow resolves to an immutable commit SHA, not a mutable tag.",
+      "evidence": [],
+      "how": "Reads every `uses:` line in every workflow and checks the reference for a 40-character commit SHA (or an image digest).",
+      "id": "actions-pinned",
+      "remediation": {
+        "steps": [
+          "Replace each tag reference with the commit SHA for that tag and keep the version in a trailing comment.",
+          "Resolve a tag with: gh api repos/OWNER/REPO/commits/TAG --jq .sha",
+          "The shipped templates are already pinned; copying one satisfies this control."
+        ],
+        "template": "github/security.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "All 18 action references are pinned to commit SHAs.",
+      "tier": "required",
+      "title": "Third-party CI actions are pinned to a commit SHA",
+      "why": "A mutable tag can be repointed at a compromised commit, and the action then runs with the workflow's token. Unpinned third-party actions are one of the weaknesses that workflow security scanners classify and compare (Fares, Gamage, Baudry, arXiv:2601.14455)."
+    },
+    {
+      "applies_to": [
+        "github-actions"
+      ],
+      "category": "governance",
+      "citations": [
+        "Kula et al., EMSE 2018"
+      ],
+      "details": {},
+      "enforced": "Every pinned action matches the newest release published by its repository.",
+      "evidence": [],
+      "how": "Online only: reads the tags of each action repository from the GitHub API and compares the newest release with the pin and its version comment.",
+      "id": "actions-current",
+      "remediation": {
+        "steps": [
+          "Run `goodbar update .` to rewrite each pin to the latest release's commit SHA.",
+          "Re-run `goodbar audit . --online` to confirm every pin is current."
+        ],
+        "verify": "goodbar audit . --online"
+      },
+      "status": "pass",
+      "summary": "All 18 action pins point at the latest release.",
+      "tier": "recommended",
+      "title": "Action pins are up to date",
+      "why": "A pinned SHA fixes one problem and creates another: the pin stops moving while security fixes keep landing, and 81.5% of projects keep outdated dependencies (Kula et al., EMSE 2018). Dependabot or Renovate covers the repository, but the templates goodbar copies are embedded in the binary and go stale silently."
+    },
+    {
+      "applies_to": [
+        "github-actions"
+      ],
+      "category": "governance",
+      "citations": [
+        "Huang & Lin, ICPC 2025, DOI 10.1109/icpc66645.2025.00016",
+        "Benedetti, Verderame, Merlo, SCORED 2022, DOI 10.1145/3560835.3564554"
+      ],
+      "details": {
+        "notes": [
+          ".github/workflows/security.yml: job 'workflows-security-tab' grants write (security-events) on a pull_request workflow"
+        ]
+      },
+      "enforced": "Each workflow declares a top-level `permissions:` block, never `write-all`, and no write scope is granted at workflow level on a pull-request-triggered workflow.",
+      "evidence": [],
+      "how": "Reads `permissions:` at workflow and job level and cross-checks it against the workflow's triggers.",
+      "id": "least-privilege",
+      "remediation": {
+        "steps": [
+          "Add a top-level `permissions: {contents: read}` to every workflow.",
+          "Grant additional scopes per job only where needed, and never on pull_request-triggered workflows.",
+          "Set `persist-credentials: false` on actions/checkout unless the job pushes."
+        ],
+        "template": "github/security.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Workflows declare explicit least-privilege permissions.",
+      "tier": "required",
+      "title": "Workflows declare explicit least-privilege permissions",
+      "why": "A token with broad write access turns any compromised step into a supply-chain event. Declaring `permissions:` has become more common, but confidential data disclosure remains prevalent in GitHub Actions workflows (Huang & Lin, ICPC 2025, DOI 10.1109/icpc66645.2025.00016)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "governance",
+      "citations": [
+        "Zhong et al., arXiv:2510.20270",
+        "Aleithan et al., arXiv:2410.06992"
+      ],
+      "details": {},
+      "enforced": "Changes to workflow configuration and to test files require review from a designated owner.",
+      "evidence": [],
+      "how": "Looks for CODEOWNERS in .github/, the repo root, or docs/, and checks that its rules cover the CI directory and the test paths.",
+      "id": "codeowners-gates",
+      "remediation": {
+        "steps": [
+          "Create .github/CODEOWNERS covering .github/ and the test directories (or a catch-all '*').",
+          "Enable 'Require review from Code Owners' in branch protection.",
+          "On a solo repository the owner is you; the point is that an agent cannot self-approve."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "CODEOWNERS covers CI configuration and test paths (.github/CODEOWNERS).",
+      "tier": "required",
+      "title": "CODEOWNERS covers CI configuration and tests",
+      "why": "This is the static proxy for test integrity: an agent with access to unit tests may delete failing tests rather than fix the underlying bug (Zhong et al., arXiv:2510.20270), and 32.67% of successful SWE-bench patches involve cheating or solution leakage (Aleithan et al., arXiv:2410.06992). If an agent can edit both the code and the oracle, no test gate means anything."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "governance",
+      "citations": [],
+      "details": {},
+      "enforced": "`goodbar.audit.json` exists and matches a fresh audit, so regressions in the gates are visible in review.",
+      "evidence": [],
+      "how": "Looks for the committed audit record; `goodbar verify` reports drift against it.",
+      "id": "audit-committed",
+      "remediation": {
+        "steps": [
+          "Run `goodbar audit . --write` and commit goodbar.audit.json.",
+          "Add the audit as a required check so drift fails CI."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "A committed audit record exists (goodbar.audit.json).",
+      "tier": "recommended",
+      "title": "A current audit record is committed to the repository",
+      "why": "Gates erode silently: permissions widen, checks get skipped, lint scope narrows. A committed audit turns 'the gates changed' into a diff."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [],
+      "details": {},
+      "enforced": "The repository contains a CI definition that runs on the platform's pull-request event.",
+      "evidence": [],
+      "how": "Looks for .github/workflows/*.yml or .gitlab-ci.yml.",
+      "id": "ci-exists",
+      "remediation": {
+        "steps": [
+          "Copy the template for each detected language into .github/workflows/ (or include it from .gitlab-ci.yml)."
+        ],
+        "template": "github/ci-rust.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "3 CI configuration file(s) found.",
+      "tier": "required",
+      "title": "A CI configuration exists",
+      "why": "Everything below this line is a gate that does not exist."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [],
+      "details": {},
+      "enforced": "At least one workflow is triggered by pull requests (merge requests on GitLab).",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml"
+        },
+        {
+          "file": ".github/workflows/goodbar.yml"
+        },
+        {
+          "file": ".github/workflows/security.yml"
+        }
+      ],
+      "how": "Reads the `on:` block of every workflow.",
+      "id": "ci-on-pull-request",
+      "remediation": {
+        "steps": [
+          "Add `pull_request:` to the `on:` block of the workflow that runs the required checks."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "3 workflow(s) run on pull requests.",
+      "tier": "required",
+      "title": "CI runs on pull requests, not only on push",
+      "why": "A gate that only runs after merge is a report, not a gate."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [
+        "Qi et al., ISSTA 2015, DOI 10.1145/2771783.2771791",
+        "Zhang & Mesbah, ESEC/FSE 2015, DOI 10.1145/2786805.2786858"
+      ],
+      "details": {},
+      "enforced": "A test runner appropriate to the detected languages is invoked in a pull-request-triggered workflow.",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 44,
+          "text": "run: cargo test --locked --all-targets"
+        }
+      ],
+      "how": "Scans workflow command text for test runners in command position.",
+      "id": "tests-in-ci",
+      "remediation": {
+        "steps": [
+          "Add a test job (pytest / cargo test / vitest / bats) to the language template."
+        ],
+        "template": "github/ci-rust.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Test runner runs on pull requests (rust: cargo test).",
+      "tier": "required",
+      "title": "Tests run in CI",
+      "why": "Tests are the primary regression control, and passing tests are necessary but not sufficient: the overwhelming majority of plausible generate-and-validate repair patches are not correct (Qi et al., ISSTA 2015, DOI 10.1145/2771783.2771791), and it is the number of assertions that correlates with suite effectiveness (Zhang & Mesbah, ESEC/FSE 2015, DOI 10.1145/2786805.2786858)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [
+        "Habib & Pradel, ASE 2018, DOI 10.1145/3238147.3238213",
+        "Hu et al., FSE 2025, DOI 10.1145/3715729"
+      ],
+      "details": {},
+      "enforced": "A linter appropriate to the detected languages is invoked in a pull-request-triggered workflow.",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 38,
+          "text": "run: cargo clippy --locked --all-targets -- -D warnings"
+        }
+      ],
+      "how": "Scans workflow command text for linters in command position.",
+      "id": "lint-in-ci",
+      "remediation": {
+        "steps": [
+          "Add a lint job (ruff / cargo clippy / eslint / shellcheck) to the language template."
+        ],
+        "template": "github/ci-rust.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Linter runs on pull requests (rust: cargo clippy).",
+      "tier": "required",
+      "title": "A linter runs in CI",
+      "why": "Static bug detectors are mostly complementary and each misses the large majority of bugs (Habib & Pradel, ASE 2018, DOI 10.1145/3238147.3238213); 50.8% of suppressions do not affect any warning, so suppressions need their own policy (Hu et al., FSE 2025, DOI 10.1145/3715729)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [
+        "Gao, Bird & Barr, ICSE 2017, DOI 10.1109/icse.2017.75",
+        "Di Grazia & Pradel, FSE 2022, DOI 10.1145/3540250.3549114"
+      ],
+      "details": {},
+      "enforced": "A type checker or compiler check appropriate to the detected languages runs in a pull-request-triggered workflow.",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 38,
+          "text": "run: cargo clippy --locked --all-targets -- -D warnings"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 41,
+          "text": "run: cargo build --locked --all-targets"
+        }
+      ],
+      "how": "Scans workflow command text for type checkers and build commands in command position.",
+      "id": "typecheck-in-ci",
+      "remediation": {
+        "steps": [
+          "Add a typecheck/build job (mypy or pyright / cargo check / tsc --noEmit / bash -n) to the language template."
+        ],
+        "template": "github/ci-rust.yml",
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Type check or build runs on pull requests (rust: cargo clippy).",
+      "tier": "required",
+      "title": "A type check or build runs in CI",
+      "why": "Type checking catches a minority of real bugs - Flow and TypeScript each detect about 15% of public bugs when annotations are added (Gao, Bird & Barr, ICSE 2017, DOI 10.1109/icse.2017.75) - but only when blocking: 78.3% of commits are made despite type errors (Di Grazia & Pradel, FSE 2022, DOI 10.1145/3540250.3549114)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [],
+      "details": {},
+      "enforced": "No source file of a detected language lies outside the paths the linter is invoked on.",
+      "evidence": [],
+      "how": "Extracts path arguments from the lint invocation and checks them against the set of source files.",
+      "id": "lint-scope-complete",
+      "remediation": {
+        "steps": [
+          "Invoke the linter on the repository root (e.g. `ruff check .`) rather than a subset of directories.",
+          "If a subset is required, add the missing paths or add a scope check that fails when files are uncovered."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "The lint gate covers every source file of the detected languages.",
+      "tier": "required",
+      "title": "The lint gate covers every source file",
+      "why": "A path-scoped gate fails silently: a file outside the linter's paths is never checked, and CI stays green."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [
+        "Latendresse et al., ASE 2022, DOI 10.1145/3551349.3556896"
+      ],
+      "details": {},
+      "enforced": "A dependency-declaration checker runs in CI (deptry, knip, cargo-deny, or equivalent).",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 67,
+          "text": "run: cargo deny check"
+        }
+      ],
+      "how": "Scans workflow command text for dependency checkers.",
+      "id": "dep-declaration",
+      "remediation": {
+        "steps": [
+          "Add deptry (Python), knip (TS/JS) or cargo-deny (Rust) to the language template."
+        ],
+        "tools": [
+          "deptry",
+          "knip",
+          "cargo-deny"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Dependency-declaration checker runs on pull requests (rust: cargo deny).",
+      "tier": "recommended",
+      "title": "Dependencies are declared, and unused ones are flagged",
+      "why": "Undeclared dependencies break clean installs and hide supply-chain surface; 59% of runtime dependencies are not used in production (Latendresse et al., ASE 2022, DOI 10.1145/3551349.3556896)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [],
+      "details": {},
+      "enforced": "A job installs only declared runtime dependencies into a fresh environment and runs a smoke test.",
+      "evidence": [],
+      "how": "Looks for a job that creates a fresh environment from declared dependencies only.",
+      "id": "clean-room-install",
+      "remediation": {
+        "steps": [
+          "Add a job that creates a fresh virtualenv/container, installs only the declared runtime dependencies, and runs a smoke import or command."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "na",
+      "summary": "Cargo and shell resolve dependencies from the manifest; a clean-room job adds little here.",
+      "tier": "recommended",
+      "title": "A clean-room install of the declared dependencies succeeds",
+      "why": "A job that installs a development requirements file on a pinned interpreter can stay green while the declared runtime dependencies do not install anywhere else."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "correctness",
+      "citations": [
+        "Petrovic et al., IEEE TSE 2021, DOI 10.1109/tse.2021.3107634",
+        "Papadakis et al., ICSE 2018, DOI 10.1145/3180155.3180183",
+        "Ojdanic et al., ACM TOSEM 2023, DOI 10.1145/3530786"
+      ],
+      "details": {},
+      "enforced": "A mutation tester runs (at least on the diff) in CI or on a schedule.",
+      "evidence": [],
+      "how": "Scans workflow command text for mutation testers.",
+      "id": "mutation-testing",
+      "remediation": {
+        "steps": [
+          "Add a mutation tester job for rust - expected one of: mutmut / cargo-mutants / stryker."
+        ],
+        "tools": [
+          "mutmut",
+          "cargo-mutants",
+          "stryker"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "fail",
+      "summary": "No mutation tester found in CI for: rust (expected one of: mutmut / cargo-mutants / stryker).",
+      "tier": "recommended",
+      "title": "Mutation testing runs on changed code",
+      "why": "Mutation testing is run incrementally inside code review at Google (Petrovic et al., IEEE TSE 2021, DOI 10.1109/tse.2021.3107634). Use it as guidance, not a threshold: correlations with real fault detection are weak once suite size is controlled (Papadakis et al., ICSE 2018, DOI 10.1145/3180155.3180183), and widen the scope beyond the diff, because 81% of commit-relevant mutants lie outside changed code (Ojdanic et al., ACM TOSEM 2023, DOI 10.1145/3530786)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "security",
+      "citations": [
+        "Liu et al., ICSE 2026, DOI 10.1145/3744916.3773110",
+        "Esposito et al., EASE 2024, DOI 10.1145/3661167.3661199",
+        "Sajadi et al., TOSEM 2026, DOI 10.1145/3861341"
+      ],
+      "details": {},
+      "enforced": "A SAST engine appropriate to the detected languages runs in a pull-request-triggered workflow.",
+      "evidence": [
+        {
+          "file": ".github/workflows/security.yml",
+          "line": 104,
+          "text": "semgrep scan --config p/rust --error"
+        }
+      ],
+      "how": "Scans workflow command text and action references for SAST engines.",
+      "id": "sast-in-ci",
+      "remediation": {
+        "steps": [
+          "Add Semgrep and/or CodeQL (plus Bandit for Python) to the security workflow."
+        ],
+        "template": "github/security.yml",
+        "tools": [
+          "semgrep",
+          "codeql",
+          "bandit"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Static security analyser runs on pull requests (rust: semgrep).",
+      "tier": "required",
+      "title": "Static security analysis runs in CI",
+      "why": "SAST is high-precision and low-recall: a single Python tool detects no more than 40% of real-world vulnerabilities, and aggregating tools reaches only 66.7% (Liu et al., ICSE 2026, DOI 10.1145/3744916.3773110). Agent-generated patches introduced 135 manually confirmed vulnerabilities against 12 in developer-written patches in one large study (Sajadi et al., TOSEM 2026, DOI 10.1145/3861341)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "security",
+      "citations": [
+        "Meli et al., NDSS 2019, DOI 10.14722/ndss.2019.23418",
+        "Basak et al., ESEM 2023, DOI 10.1109/esem56168.2023.10304853"
+      ],
+      "details": {
+        "push_protection": "enabled",
+        "secret_scanning": "enabled"
+      },
+      "enforced": "Platform secret scanning (ideally with push protection) is enabled, or a secret scanner runs in CI.",
+      "evidence": [],
+      "how": "Online: reads the repository's security_and_analysis settings. Static fallback: looks for a secret scanner in CI.",
+      "id": "secret-scanning",
+      "remediation": {
+        "steps": [
+          "Enable secret scanning and push protection in repository settings.",
+          "Add gitleaks to CI as a second line of defence."
+        ],
+        "template": "github/security.yml",
+        "tools": [
+          "gitleaks"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Platform secret scanning is enabled (push protection enabled).",
+      "tier": "required",
+      "title": "Secret scanning is enabled",
+      "why": "Thousands of new secrets are leaked every day across more than 100,000 repositories (Meli et al., NDSS 2019, DOI 10.14722/ndss.2019.23418), and precision and recall differ widely between tools, so platform scanning and a repository scanner should both run (Basak et al., ESEM 2023, DOI 10.1109/esem56168.2023.10304853)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "security",
+      "citations": [
+        "Kula et al., EMSE 2018",
+        "Alfadel et al., MSR 2021"
+      ],
+      "details": {},
+      "enforced": "A dependency vulnerability scanner runs in a pull-request-triggered workflow.",
+      "evidence": [
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 64,
+          "text": "run: cargo audit --deny warnings"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 67,
+          "text": "run: cargo deny check"
+        }
+      ],
+      "how": "Scans workflow command text and action references for vulnerability scanners.",
+      "id": "dep-vuln-scan",
+      "remediation": {
+        "steps": [
+          "Add pip-audit / cargo-audit / osv-scanner, or actions/dependency-review-action on pull requests."
+        ],
+        "template": "github/security.yml",
+        "tools": [
+          "pip-audit",
+          "cargo-audit",
+          "osv-scanner"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Dependency vulnerability scanner runs on pull requests (rust: cargo audit).",
+      "tier": "required",
+      "title": "Dependency vulnerabilities are scanned in CI",
+      "why": "81.5% of projects keep outdated dependencies and 69% of developers are unaware of their vulnerable ones (Kula et al., EMSE 2018) - advisory-only models fail, so scanning has to be a gate."
+    },
+    {
+      "applies_to": [
+        "shell"
+      ],
+      "category": "security",
+      "citations": [
+        "Ladisa et al., IEEE S&P 2023, DOI 10.1109/sp46215.2023.10179304"
+      ],
+      "details": {},
+      "enforced": "Any script that downloads an executable artifact verifies a checksum or signature before installing or running it.",
+      "evidence": [],
+      "how": "Scans shell scripts for download-and-execute patterns and requires a verification step. This is a presence heuristic, not a proof: it detects that verification code exists, not that it is correct or actually runs.",
+      "id": "installer-integrity",
+      "remediation": {
+        "steps": [
+          "Download a SHA256SUMS (or signature) file alongside the artifact and verify it before installing.",
+          "Never pipe a download directly into a shell (`curl ... | sh`)."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "na",
+      "summary": "No shell scripts found.",
+      "tier": "required",
+      "title": "Downloaded artifacts are verified before they are executed",
+      "why": "An installer that downloads and executes a release artifact without verifying it is an arbitrary-code-execution path; compromised artifacts are one of the vectors in the open-source supply-chain attack taxonomy (Ladisa et al., IEEE S&P 2023, DOI 10.1109/sp46215.2023.10179304)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "supply-chain",
+      "citations": [
+        "Goswami et al., ICSME 2020, DOI 10.1109/icsme46990.2020.00071"
+      ],
+      "details": {},
+      "enforced": "The repository commits a lockfile, or pins every dependency in the manifest.",
+      "evidence": [],
+      "how": "Looks for lockfiles; for Python without a lockfile, requires every requirement to be pinned with `==`.",
+      "id": "lockfile-committed",
+      "remediation": {
+        "steps": [
+          "Commit Cargo.lock / package-lock.json / pnpm-lock.yaml / uv.lock / poetry.lock, or pin every requirement with `==`."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Lockfile or fully pinned manifest present.",
+      "tier": "required",
+      "title": "A lockfile (or fully pinned manifest) is committed",
+      "why": "Only about 62% of npm package versions are reproducible from source (Goswami et al., ICSME 2020, DOI 10.1109/icsme46990.2020.00071); floating versions make builds non-reproducible and make 'the tests passed' refer to an unknown dependency set."
+    },
+    {
+      "applies_to": [
+        "github-actions"
+      ],
+      "category": "supply-chain",
+      "citations": [
+        "Fares, Gamage, Baudry, arXiv:2601.14455"
+      ],
+      "details": {},
+      "enforced": "zizmor (or an equivalent workflow auditor) runs on the repository's own workflows.",
+      "evidence": [
+        {
+          "file": ".github/workflows/security.yml",
+          "line": 28,
+          "text": "- uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2"
+        }
+      ],
+      "how": "Scans workflow command text and action references for workflow auditors.",
+      "id": "workflow-security-scan",
+      "remediation": {
+        "steps": [
+          "Add zizmor (and actionlint for syntax) to the security workflow."
+        ],
+        "template": "github/security.yml",
+        "tools": [
+          "zizmor",
+          "actionlint"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Workflow security scanner present (actionlint, zizmor).",
+      "tier": "recommended",
+      "title": "A workflow security scanner runs in CI",
+      "why": "A comparison of nine GitHub Actions workflow security scanners found major gaps in what each one detects (Fares, Gamage, Baudry, arXiv:2601.14455), so at least two should run."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "supply-chain",
+      "citations": [
+        "Rabbi et al., SANER 2026, DOI 10.1109/saner67736.2026.00124",
+        "Xia et al., ICSE 2023, DOI 10.1109/icse48619.2023.00219"
+      ],
+      "details": {},
+      "enforced": "Release builds produce an SBOM.",
+      "evidence": [],
+      "how": "Scans workflow command text and action references for SBOM generators.",
+      "id": "sbom",
+      "remediation": {
+        "steps": [
+          "Add anchore/sbom-action or syft to the release workflow."
+        ],
+        "tools": [
+          "syft"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "fail",
+      "summary": "No SBOM generation found.",
+      "tier": "recommended",
+      "title": "An SBOM is generated for releases",
+      "why": "An audit of 287 SBOMs found widespread gaps between SBOM availability and readiness for security analysis (Rabbi et al., SANER 2026, DOI 10.1109/saner67736.2026.00124), so validate completeness rather than existence."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "supply-chain",
+      "citations": [
+        "Alfadel et al., MSR 2021"
+      ],
+      "details": {},
+      "enforced": "Dependabot or Renovate is configured.",
+      "evidence": [],
+      "how": "Looks for .github/dependabot.yml, renovate.json, or a Renovate config in package.json.",
+      "id": "dependency-automation",
+      "remediation": {
+        "steps": [
+          "Add .github/dependabot.yml (or renovate.json) covering every ecosystem in the repo."
+        ],
+        "tools": [
+          "dependabot"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Dependency automation configured (.github/dependabot.yml).",
+      "tier": "recommended",
+      "title": "Dependency updates are automated",
+      "why": "Automated security pull requests are accepted 65.4% of the time and break builds in 3.2% of cases (Alfadel et al., MSR 2021)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "structure",
+      "citations": [
+        "Rahman, Bird & Devanbu, EMSE 2012, DOI 10.1007/s10664-011-9195-3",
+        "Juergens et al., ICSE 2009",
+        "Huang et al., arXiv:2601.21276"
+      ],
+      "details": {},
+      "enforced": "Nothing. Duplication is reported, never graded.",
+      "evidence": [],
+      "how": "Looks for a duplication tool in CI; reports its presence only.",
+      "id": "duplication",
+      "remediation": {
+        "steps": [
+          "Optional: add jscpd and review its output as a prompt, not a gate."
+        ],
+        "tools": [
+          "jscpd"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "fail",
+      "summary": "No duplication tool configured (advisory; not graded).",
+      "tier": "advisory",
+      "title": "Duplication is measured (advisory)",
+      "why": "Clone count is not the risk: the great majority of bugs are not significantly associated with clones, and clones may be less defect-prone (Rahman, Bird & Devanbu, EMSE 2012, DOI 10.1007/s10664-011-9195-3). What has support is inconsistent edits to clones (Juergens et al., ICSE 2009), and for AI-authored code, redundancy that reviewers do not flag (Huang et al., arXiv:2601.21276)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "structure",
+      "citations": [
+        "Latendresse et al., ASE 2022, DOI 10.1145/3551349.3556896"
+      ],
+      "details": {},
+      "enforced": "Nothing. Reported, never graded.",
+      "evidence": [],
+      "how": "Looks for dead-code tools in CI.",
+      "id": "dead-code",
+      "remediation": {
+        "steps": [
+          "Optional: add vulture / knip / cargo-udeps."
+        ],
+        "tools": [
+          "vulture",
+          "knip",
+          "cargo-udeps"
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "fail",
+      "summary": "No dead-code or unused-dependency tool configured (advisory; not graded).",
+      "tier": "advisory",
+      "title": "Dead code and unused dependencies are measured (advisory)",
+      "why": "Dead code and unused dependencies widen the attack surface and the review burden; 59% of runtime dependencies are not used in production (Latendresse et al., ASE 2022, DOI 10.1145/3551349.3556896). The effect size does not justify a blocking gate."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "process",
+      "citations": [
+        "Nachuma et al., arXiv:2602.19441"
+      ],
+      "details": {},
+      "enforced": "A pull-request template asks for what changed, how it was verified, and what was explicitly not done.",
+      "evidence": [],
+      "how": "Looks for a pull request template and checks it is not a stub.",
+      "id": "pr-template",
+      "remediation": {
+        "steps": [
+          "Add .github/pull_request_template.md asking for: what changed and why, how it was verified, what was not done, which gates were skipped and why."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Pull request template present (.github/pull_request_template.md).",
+      "tier": "recommended",
+      "title": "Pull requests carry a statement of intent",
+      "why": "Reviewers need a claim to check the diff against; on agent-authored pull requests reviewer engagement has the strongest correlation with successful integration (Nachuma et al., arXiv:2602.19441)."
+    },
+    {
+      "applies_to": [
+        "*"
+      ],
+      "category": "process",
+      "citations": [
+        "Gloaguen et al., arXiv:2602.11988",
+        "Khatri, arXiv:2607.27250"
+      ],
+      "details": {},
+      "enforced": "Nothing. An AGENTS.md (or equivalent) is reported as present.",
+      "evidence": [],
+      "how": "Looks for AGENTS.md, CLAUDE.md, .cursorrules, or .github/copilot-instructions.md.",
+      "id": "agent-instructions",
+      "remediation": {
+        "steps": [
+          "Add AGENTS.md describing conventions, and state which CI check enforces each rule that matters."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "Agent instructions present (AGENTS.md); guidance only, never a control.",
+      "tier": "recommended",
+      "title": "Agent instructions exist (guidance, not enforcement)",
+      "why": "Context files do not generally improve task success and increase inference cost by over 20% (Gloaguen et al., arXiv:2602.11988; Khatri, arXiv:2607.27250). They are worth having for style and intent - and must never be treated as a control."
+    },
+    {
+      "applies_to": [
+        "github-actions"
+      ],
+      "category": "process",
+      "citations": [],
+      "details": {},
+      "enforced": "Workflows declare a concurrency group that cancels in-progress runs.",
+      "evidence": [],
+      "how": "Reads the workflow `concurrency:` block.",
+      "id": "concurrency-cancel",
+      "remediation": {
+        "steps": [
+          "Add `concurrency: {group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true}`."
+        ],
+        "verify": "goodbar audit ."
+      },
+      "status": "pass",
+      "summary": "3 workflow(s) declare a concurrency group.",
+      "tier": "recommended",
+      "title": "Superseded CI runs are cancelled",
+      "why": "Cheap velocity control: pushing twice does not run the slow tier twice."
+    }
+  ],
+  "detected": {
+    "ci": [
+      "github-actions"
+    ],
+    "incidental_languages": [],
+    "languages": [
+      "rust"
+    ],
+    "package_managers": [
+      "cargo"
+    ],
+    "workflows": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/goodbar.yml",
+      ".github/workflows/security.yml"
+    ]
+  },
+  "gaps": [
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "No mature off-the-shelf per-language PR check. Build candidate #1 in research/gaps.md.",
+      "id": "package-existence",
+      "install": "(does not exist)",
+      "invoke": "(does not exist)",
+      "kind": "supply-chain",
+      "languages": [
+        "python",
+        "rust",
+        "typescript",
+        "javascript",
+        "shell"
+      ],
+      "title": "Package-existence (hallucination) gate",
+      "what": "Resolves every newly added import/requirement against its registry and fails on names that do not exist, are typosquat-similar, or were registered very recently.",
+      "why": "LLM-generated code references hallucinated packages at rates that differ by model and prompt, across hundreds of thousands of unique names (Spracklen et al., USENIX Security 2025, arXiv:2406.10279). Repeated hallucinations are an attack surface."
+    },
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "Static proxy today: CODEOWNERS on tests/** plus branch protection. Build candidate #2 in research/gaps.md.",
+      "id": "test-integrity",
+      "install": "(does not exist)",
+      "invoke": "(does not exist)",
+      "kind": "test",
+      "languages": [
+        "python",
+        "rust",
+        "typescript",
+        "javascript",
+        "shell"
+      ],
+      "title": "Test-integrity guard",
+      "what": "Classifies changes to test files and gate configuration (deletions, assertion removals, added skips, regenerated snapshots, lowered thresholds) and requires human approval for blocking categories.",
+      "why": "An agent with access to unit tests may delete failing tests rather than fix the underlying bug (Zhong et al., arXiv:2510.20270); 32.67% of successful SWE-bench patches involve cheating or solution leakage (Aleithan et al., arXiv:2410.06992)."
+    },
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "Build candidate #3 in research/gaps.md.",
+      "id": "weak-test-detector",
+      "install": "(does not exist cross-language; pytest-smell is immature)",
+      "invoke": "(does not exist)",
+      "kind": "test",
+      "languages": [
+        "python",
+        "rust",
+        "typescript",
+        "javascript",
+        "shell"
+      ],
+      "title": "Weak-test detector",
+      "what": "Flags tests with no assertions, assertions on constants, tautological assertions, or assertions inside dead code.",
+      "why": "The number of assertions in a test suite strongly correlates with its effectiveness (Zhang & Mesbah, ESEC/FSE 2015, DOI 10.1145/2786805.2786858)."
+    },
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "Research prototypes only. Build candidate #4 in research/gaps.md.",
+      "id": "comment-drift",
+      "install": "(does not exist)",
+      "invoke": "(does not exist)",
+      "kind": "docs",
+      "languages": [
+        "python",
+        "rust",
+        "typescript",
+        "javascript",
+        "shell"
+      ],
+      "title": "Comment / documentation drift detector",
+      "what": "Flags comments and doc blocks whose normative claims no longer match the code they describe.",
+      "why": "Code-comment inconsistencies are empirically common: 1.3 billion AST-level changes across 1,500 systems show which code changes leave comments stale (Wen et al., ICPC 2019, DOI 10.1109/ICPC.2019.00019)."
+    }
+  ],
+  "generated": "2026-12-21T20:26:09+00:00",
+  "grade": {
+    "advisory": {
+      "fail": 2,
+      "na": 0,
+      "pass": 0,
+      "unknown": 0
+    },
+    "at_bar": true,
+    "categories": [
+      {
+        "id": "governance",
+        "required_fail": 0,
+        "required_pass": 4,
+        "required_unknown": 0,
+        "summary": "Controls that decide whether the other controls can be skipped, disabled, or satisfied by an agent acting on its own.",
+        "title": "Gates an agent cannot bypass"
+      },
+      {
+        "id": "correctness",
+        "required_fail": 0,
+        "required_pass": 6,
+        "required_unknown": 0,
+        "summary": "Build, type, lint and test gates - plus the checks that stop the gates themselves from being hollow.",
+        "title": "Code is correct and stays correct"
+      },
+      {
+        "id": "security",
+        "required_fail": 0,
+        "required_pass": 3,
+        "required_unknown": 0,
+        "summary": "Static security analysis, secret detection, dependency advisories and installer integrity.",
+        "title": "Known-vulnerable code and secrets do not land"
+      },
+      {
+        "id": "supply-chain",
+        "required_fail": 0,
+        "required_pass": 1,
+        "required_unknown": 0,
+        "summary": "Lockfiles, workflow security, SBOMs, update automation and dependency provenance.",
+        "title": "Dependencies and artifacts are trustworthy"
+      },
+      {
+        "id": "structure",
+        "required_fail": 0,
+        "required_pass": 0,
+        "required_unknown": 0,
+        "summary": "Advisory signals only. The evidence for hard structural gates is weak; see the 'not enforced' list.",
+        "title": "Structure does not silently degrade"
+      },
+      {
+        "id": "process",
+        "required_fail": 0,
+        "required_pass": 0,
+        "required_unknown": 0,
+        "summary": "The cheap alignment controls: stated intent and a review loop that closes.",
+        "title": "Changes are reviewable and traceable"
+      }
+    ],
+    "letter": "A",
+    "notes": [],
+    "recommended": {
+      "fail": 3,
+      "na": 1,
+      "pass": 8,
+      "unknown": 0
+    },
+    "required": {
+      "fail": 0,
+      "na": 1,
+      "pass": 14,
+      "unknown": 0
+    }
+  },
+  "ladders": [
+    {
+      "current": 1,
+      "expected": 1,
+      "id": "review",
+      "next": {
+        "level": "team",
+        "recommendation": "When a second person contributes, raise the bar: require one approving review, dismiss stale reviews, and require review from code owners.",
+        "who": "two or more contributors"
+      },
+      "profile": "solo",
+      "rungs": [
+        {
+          "level": "solo",
+          "needs": "pull requests and status checks are required, and a code owner is named for the gates and the tests",
+          "recommendation": "Stay here while you are the only maintainer: keep required_approving_review_count at 0 in GitHub, and keep a code owner on .github/ and the tests so changes to the gates are visible in the diff. GitHub cannot record your review of your own pull request.",
+          "rung": 1,
+          "who": "one maintainer"
+        },
+        {
+          "level": "team",
+          "needs": "one approving review, stale reviews dismissed, review from code owners required",
+          "recommendation": "When a second person contributes, raise the bar: require one approving review, dismiss stale reviews, and require review from code owners.",
+          "rung": 2,
+          "who": "two or more contributors"
+        },
+        {
+          "level": "hardened",
+          "needs": "two approving reviews, stale reviews dismissed, code owner review, and approval of the most recent push",
+          "recommendation": "For regulated or high-risk work: require two approvals and approval of the most recent push.",
+          "rung": 3,
+          "who": "regulated or high-risk repositories"
+        }
+      ],
+      "title": "Review and ownership"
+    }
+  ],
+  "not_enforced": [
+    {
+      "citations": [
+        "CC is 'no more than a proxy for, and in many cases is outperformed by, lines of code' (Shepperd, 1988), and size/complexity defect models have 'serious theoretical and practical problems' (Fenton & Neil, 1999). A ratchet on new functions is defensible as a readability proxy; a blocking threshold is not evidence-backed."
+      ],
+      "control": "complexity-thresholds",
+      "reason": "Cyclomatic complexity thresholds"
+    },
+    {
+      "citations": [
+        "After adjusting for file size and change count, none of 12 investigated smells was significantly associated with increased effort (Sjøberg et al., IEEE TSE 2013, DOI 10.1109/TSE.2012.89). God/Brain classes had fewer defects once size was normalized (Olbrich et al., ICSM 2010, DOI 10.1109/ICSM.2010.5609564)."
+      ],
+      "control": "code-smell-counts",
+      "reason": "Code smell counts"
+    },
+    {
+      "citations": [
+        "The great majority of bugs are not significantly associated with clones, and clones may be less defect-prone (Rahman, Bird & Devanbu, EMSE 2012, DOI 10.1007/s10664-011-9195-3). What has support is inconsistent edits to clones (Juergens et al., ICSE 2009) and redundancy in AI-authored code that reviewers do not flag (Huang et al., arXiv:2601.21276)."
+      ],
+      "control": "clone-count",
+      "reason": "Clone (duplication) count"
+    },
+    {
+      "citations": [
+        "Coverage has low-to-moderate correlation with effectiveness when suite size is controlled (Inozemtseva & Holmes, ICSE 2014, DOI 10.1145/2568225.2568271) and insignificant correlation with post-release defects (Kochhar et al., IEEE Trans. Reliability 2017, DOI 10.1109/tr.2017.2727062)."
+      ],
+      "control": "coverage-threshold",
+      "reason": "Coverage threshold as a quality target"
+    },
+    {
+      "citations": [
+        "A meta-analysis finds a small positive effect on quality and little to no effect on productivity (Rafique & Misic, IEEE TSE 2013, DOI 10.1109/tse.2012.28); a replication found no significant difference between test-first and test-last (Fucci et al., ESEM 2013, DOI 10.1109/esem.2013.15)."
+      ],
+      "control": "tdd-mandate",
+      "reason": "Test-driven development mandate"
+    },
+    {
+      "citations": [
+        "All correlations between mutation score and real fault detection are weak when controlling for test suite size (Papadakis et al., ICSE 2018, DOI 10.1145/3180155.3180183). Use survivors as review prompts."
+      ],
+      "control": "mutation-score-threshold",
+      "reason": "Mutation score threshold"
+    },
+    {
+      "citations": [
+        "No reliable deterministic checker exists in any language, and LLM-based detection struggles with principles such as DIP and has no universally best strategy (Pehlivan et al., ASE 2025, DOI 10.1109/ASE63991.2025.00350)."
+      ],
+      "control": "solid-gates",
+      "reason": "SOLID / design-principle gates"
+    },
+    {
+      "citations": [
+        "Files with logging statements have higher post-release defect densities, but Shang et al. explicitly warn that removing logs is the wrong response - logging density is a risk indicator, not a defect (Shang et al., EMSE 2015, DOI 10.1007/s10664-013-9274-8)."
+      ],
+      "control": "logging-caps",
+      "reason": "Logging density limits"
+    },
+    {
+      "citations": [
+        "Abbreviations often perform as well as full words (Lawrie et al., ICPC 2006, DOI 10.1109/ICPC.2006.51), and naming flaws correlate with static-analysis findings rather than confirmed defects (Butler et al., WCRE 2009)."
+      ],
+      "control": "naming-gates",
+      "reason": "Identifier naming as a blocking gate"
+    },
+    {
+      "citations": [
+        "Self-preference bias is linearly correlated with self-recognition (Panickssery, Bowman, Feng, arXiv:2404.13076), sycophancy is consistent across assistants (Sharma et al., arXiv:2310.13548), and model-coupled self-gating enters a rubber-stamp regime where acceptance rises while correctness falls, while exogenous gates preserve validity (Song, Cai, Zhao, arXiv:2606.28438)."
+      ],
+      "control": "llm-self-review",
+      "reason": "A model reviewing its own or a sibling model's output as a gate"
+    },
+    {
+      "citations": [
+        "Context files do not generally improve task success and increase inference cost by over 20% (Gloaguen et al., arXiv:2602.11988). Every rule that matters needs a deterministic check behind it."
+      ],
+      "control": "prompt-rules-as-enforcement",
+      "reason": "Rules in AGENTS.md treated as enforcement"
+    },
+    {
+      "citations": [
+        "No published study in the evidence review measures whether ADR directories improve review or prevent harmful reversals; requiring a directory is an untested convention, and a directory check only proves someone created a folder."
+      ],
+      "control": "decision-records",
+      "reason": "Architecture decision records (ADRs)"
+    }
+  ],
+  "profile": "solo",
+  "repo": {
+    "default_branch": "main",
+    "name": "shallot",
+    "path": "/home/tweedge/shallot",
+    "remote": "https://github.com/tweedge/shallot.git"
+  },
+  "schema": "goodbar-audit/1"
+}

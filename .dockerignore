@@ -1,0 +1,7 @@
+.git
+.github
+target
+tests
+docs
+reports
+*.md
