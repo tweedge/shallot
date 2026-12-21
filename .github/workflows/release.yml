@@ -73,15 +73,15 @@ jobs:
           SYFT_CMD: ${{ steps.syft.outputs.cmd }}
           SYFT_REGISTRY_AUTH_USERNAME: ${{ github.actor }}
           SYFT_REGISTRY_AUTH_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ghcr.io/${{ github.repository }}
+          IMAGE_REF: ghcr.io/${{ github.repository }}
           DIGEST: ${{ steps.build.outputs.digest }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          image="${IMAGE,,}"
+          image_ref="${IMAGE_REF,,}"
           for platform in linux/amd64 linux/arm64; do
             arch="${platform#linux/}"
-            "$SYFT_CMD" scan "registry:${image}@${DIGEST}" \
+            "$SYFT_CMD" scan "registry:${image_ref}@${DIGEST}" \
               --platform "$platform" \
               --output "spdx-json=shallot-${TAG}-${arch}.spdx.json"
           done
