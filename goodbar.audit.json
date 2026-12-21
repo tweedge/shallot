@@ -266,7 +266,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "All 16 action references are pinned to commit SHAs.",
+      "summary": "All 18 action references are pinned to commit SHAs.",
       "tier": "required",
       "title": "Third-party CI actions are pinned to a commit SHA",
       "why": "A mutable tag can be repointed at a compromised commit, and the action then runs with the workflow's token. Unpinned third-party actions are one of the weaknesses that workflow security scanners classify and compare (Fares, Gamage, Baudry, arXiv:2601.14455)."
@@ -292,7 +292,7 @@
         "verify": "goodbar audit . --online"
       },
       "status": "pass",
-      "summary": "All 16 action pins point at the latest release.",
+      "summary": "All 18 action pins point at the latest release.",
       "tier": "recommended",
       "title": "Action pins are up to date",
       "why": "A pinned SHA fixes one problem and creates another: the pin stops moving while security fixes keep landing, and 81.5% of projects keep outdated dependencies (Kula et al., EMSE 2018). Dependabot or Renovate covers the repository, but the templates goodbar copies are embedded in the binary and go stale silently."
@@ -308,7 +308,7 @@
       ],
       "details": {
         "notes": [
-          ".github/workflows/security.yml: job 'workflows' grants write (security-events) on a pull_request workflow"
+          ".github/workflows/security.yml: job 'workflows-security-tab' grants write (security-events) on a pull_request workflow"
         ]
       },
       "enforced": "Each workflow declares a top-level `permissions:` block, never `write-all`, and no write scope is granted at workflow level on a pull-request-triggered workflow.",
@@ -673,7 +673,7 @@
       "evidence": [
         {
           "file": ".github/workflows/security.yml",
-          "line": 86,
+          "line": 104,
           "text": "semgrep scan --config p/rust --error"
         }
       ],
@@ -838,7 +838,7 @@
       "evidence": [
         {
           "file": ".github/workflows/security.yml",
-          "line": 29,
+          "line": 28,
           "text": "- uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2"
         }
       ],
@@ -1152,7 +1152,7 @@
       "why": "Code-comment inconsistencies are empirically common: 1.3 billion AST-level changes across 1,500 systems show which code changes leave comments stale (Wen et al., ICPC 2019, DOI 10.1109/ICPC.2019.00019)."
     }
   ],
-  "generated": "2026-12-21T20:24:54+00:00",
+  "generated": "2026-12-21T20:26:09+00:00",
   "grade": {
     "advisory": {
       "fail": 2,
