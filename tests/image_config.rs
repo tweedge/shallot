@@ -2,6 +2,9 @@
 
 const TORRC: &str = include_str!("../torrc/torrc");
 const DOCKERFILE: &str = include_str!("../Dockerfile");
+const CONTAINER_WORKFLOW: &str = include_str!("../.github/workflows/container.yml");
+const CI_WORKFLOW: &str = include_str!("../.github/workflows/ci.yml");
+const INTEGRATION_SCRIPT: &str = include_str!("../scripts/integration-test.sh");
 
 fn torrc_entries() -> Vec<(&'static str, &'static str)> {
     TORRC
@@ -104,6 +107,49 @@ fn dockerfile_only_exposes_private_health_port() {
             "unexpected protocol: {port}"
         );
     }
+}
+
+#[test]
+fn container_workflow_runs_every_pr_and_invokes_labeled_proofs() {
+    assert!(CONTAINER_WORKFLOW.contains("  pull_request:"));
+    assert!(CONTAINER_WORKFLOW.contains("permissions:\n  contents: read"));
+    assert!(CONTAINER_WORKFLOW.contains("cancel-in-progress: true"));
+    assert!(CONTAINER_WORKFLOW.contains("- name: Standalone container integration test"));
+    assert!(CONTAINER_WORKFLOW.contains("run: scripts/integration-test.sh shallot:test"));
+    for script in [
+        "docker/run-tor.sh",
+        "docker/run-web.sh",
+        "scripts/integration-test.sh",
+    ] {
+        assert!(
+            CONTAINER_WORKFLOW.contains(&format!("shellcheck {script}")),
+            "container workflow does not lint {script} with shellcheck"
+        );
+        assert!(
+            CONTAINER_WORKFLOW.contains(&format!("bash -n {script}")),
+            "container workflow does not syntax-check {script}"
+        );
+    }
+    assert!(CI_WORKFLOW.contains("run: bats tests/integration_script.bats"));
+
+    for proof in [
+        "pass \"default torrc validated with tor --verify-config\"",
+        "pass \"supervisor /health returned 200",
+        "direct_code\" != \"200\"",
+        "pass \"static-web-server served the test/hello-world page directly on loopback\"",
+        "grep -q 'Bootstrapped 100%'",
+        "pass \"onion service served the test/hello-world page through a separate Tor SOCKS client\"",
+        "pass \"container exited 0 after SIGTERM\"",
+    ] {
+        assert!(
+            INTEGRATION_SCRIPT.contains(proof),
+            "integration script missing proof: {proof}"
+        );
+    }
+    assert!(
+        INTEGRATION_SCRIPT.contains("curlimages/curl:8.24.0@sha256:"),
+        "direct probe image must be digest-pinned"
+    );
 }
 
 #[test]
