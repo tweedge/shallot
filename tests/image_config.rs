@@ -50,6 +50,16 @@ fn default_torrc_matches_supervisor_contract() {
     assert_directive("CookieAuthentication", "1");
     assert_directive("CookieAuthFile", "/var/lib/tor/control_auth_cookie");
     assert_directive("SocksPort", "0");
+    assert_directive("SafeLogging", "1");
+    assert_directive("ClientOnly", "1");
+    assert_directive("NoExec", "1");
+}
+
+#[test]
+fn default_torrc_does_not_enable_sandbox_by_default() {
+    // Sandbox is intentionally not enabled in the default torrc until it is
+    // verified in CI containers on both supported architectures.
+    assert!(torrc_values("Sandbox").is_empty());
 }
 
 #[test]
@@ -83,6 +93,10 @@ fn dockerfile_keeps_runtime_contract() {
     assert!(DOCKERFILE.contains("TOR_BIN=/usr/local/bin/run-tor"));
     assert!(DOCKERFILE.contains("WEB_BIN=/usr/local/bin/run-web"));
     assert!(DOCKERFILE.contains("ENTRYPOINT [\"/usr/local/bin/shallot\"]"));
+    assert!(DOCKERFILE
+        .contains("org.opencontainers.image.source=\"https://github.com/tweedge/shallot\""));
+    assert!(DOCKERFILE.contains("--no-install-recommends"));
+    assert!(DOCKERFILE.contains("rm -rf /var/lib/apt/lists/*"));
 }
 
 #[test]
@@ -135,8 +149,10 @@ fn container_workflow_runs_every_pr_and_invokes_labeled_proofs() {
     for proof in [
         "pass \"default torrc validated with tor --verify-config\"",
         "pass \"supervisor /health returned 200",
+        "pass \"service container healthy with read-only rootfs, dropped capabilities, and no-new-privileges\"",
         "direct_code\" != \"200\"",
-        "pass \"static-web-server served the test/hello-world page directly on loopback\"",
+        "pass \"static-web-server served the test/hello-world page directly on loopback with security headers\"",
+        "pass \"Tor data directory, onion keys, and auth cookie are owned by debian-tor with 0700/0600 modes and unreadable by www-data\"",
         "grep -q 'Bootstrapped 100%'",
         "pass \"onion service served the test/hello-world page through a separate Tor SOCKS client\"",
         "pass \"container exited 0 after SIGTERM\"",
@@ -150,6 +166,26 @@ fn container_workflow_runs_every_pr_and_invokes_labeled_proofs() {
         INTEGRATION_SCRIPT.contains("curlimages/curl:8.24.0@sha256:"),
         "direct probe image must be digest-pinned"
     );
+    for hardening in [
+        "--read-only",
+        "--security-opt no-new-privileges:true",
+        "--cap-drop=ALL",
+        "--cap-add=CHOWN",
+        "--cap-add=DAC_READ_SEARCH",
+        "--cap-add=FOWNER",
+        "--cap-add=KILL",
+        "--cap-add=SETGID",
+        "--cap-add=SETUID",
+        "hs_ed25519_secret_key",
+        "x-frame-options: DENY",
+        "x-content-type-options: nosniff",
+        "content-security-policy: frame-ancestors 'self'",
+    ] {
+        assert!(
+            INTEGRATION_SCRIPT.contains(hardening),
+            "integration script missing hardening proof or flag: {hardening}"
+        );
+    }
 }
 
 #[test]

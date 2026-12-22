@@ -153,6 +153,24 @@ fn terminate_children(children: &mut [ManagedChild], timeout: Duration) {
     }
 }
 
+/// Build static-web-server arguments with the security hardening flags made
+/// explicit rather than relying only on upstream defaults.
+fn build_web_args(cfg: &Config) -> Vec<String> {
+    vec![
+        "--host".to_string(),
+        cfg.web_host.clone(),
+        "--port".to_string(),
+        cfg.web_port.to_string(),
+        "--root".to_string(),
+        cfg.web_root.display().to_string(),
+        "--health".to_string(),
+        "--security-headers".to_string(),
+        "--directory-listing=false".to_string(),
+        "--ignore-hidden-files=true".to_string(),
+        "--disable-symlinks=true".to_string(),
+    ]
+}
+
 /// Check Tor control and web server health. Returns `Ok(())` when both are
 /// healthy, otherwise a reason describing the first failure.
 fn check_health(cfg: &Config, tor: &TorChecker) -> Result<(), String> {
@@ -225,15 +243,7 @@ pub fn run(cfg: &Config) -> u8 {
         }
     }
 
-    let web_args = vec![
-        "--host".to_string(),
-        cfg.web_host.clone(),
-        "--port".to_string(),
-        cfg.web_port.to_string(),
-        "--root".to_string(),
-        cfg.web_root.display().to_string(),
-        "--health".to_string(),
-    ];
+    let web_args = build_web_args(cfg);
     match ManagedChild::spawn("web", &cfg.web_bin, &web_args) {
         Ok(child) => {
             eprintln!("shallot: started web pid {}", child.pid);
@@ -312,6 +322,28 @@ pub fn run(cfg: &Config) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+
+    fn test_config() -> Config {
+        Config::from_lookup(|_| None).expect("default config")
+    }
+
+    #[test]
+    fn web_args_enforce_security_flags() {
+        let args = build_web_args(&test_config());
+        for flag in [
+            "--host",
+            "--port",
+            "--root",
+            "--health",
+            "--security-headers",
+            "--directory-listing=false",
+            "--ignore-hidden-files=true",
+            "--disable-symlinks=true",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+        }
+    }
 
     #[test]
     fn grace_defers_fatal_failures() {

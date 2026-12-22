@@ -20,12 +20,22 @@
 RunAsDaemon 0
 Log notice stdout
 
+# Scrub sensitive values from logs, refuse relay mode even if an ORPort,
+# ExtORPort, or DirPort is accidentally added, and never launch external
+# helper executables (for example pluggable transports).
+SafeLogging 1
+ClientOnly 1
+NoExec 1
+
 # Persistent state and onion service keys live here. In the container image
 # this directory is owned by debian-tor and writable via a volume.
 DataDirectory /var/lib/tor
 
 # Loopback-only control port used by the shallot supervisor for liveness and
-# bootstrap checks. Cookie authentication matches the supervisor's defaults.
+# bootstrap checks. CookieAuthentication 1 makes Tor create the cookie file;
+# the supervisor authenticates with SAFECOOKIE (there is no torrc option that
+# disables the legacy COOKIE method server-side, and the supervisor never
+# falls back to it).
 ControlPort 127.0.0.1:9051
 CookieAuthentication 1
 CookieAuthFile /var/lib/tor/control_auth_cookie

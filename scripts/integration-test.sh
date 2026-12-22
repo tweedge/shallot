@@ -24,6 +24,7 @@ last_health_code=""
 last_health_body=""
 direct_code=""
 direct_body=""
+direct_headers=""
 last_onion_status=""
 last_onion_body=""
 
@@ -42,6 +43,7 @@ dump_diagnostics() {
   printf 'health body: %s\n' "${last_health_body:-<none>}" >&2
   printf 'direct web probe status: %s\n' "${direct_code:-<none>}" >&2
   printf 'direct web probe body: %s\n' "${direct_body:-<none>}" >&2
+  printf 'direct web security headers:\n%s\n' "${direct_headers:-<none>}" >&2
   printf 'onion fetch status: %s\n' "${last_onion_status:-<none>}" >&2
   printf 'onion fetch body: %s\n' "${last_onion_body:-<none>}" >&2
   printf '\n=== diagnostics: service container state ===\n' >&2
@@ -98,8 +100,25 @@ chmod 0644 "$workdir/empty-torrc"
 docker volume create "$volume" >/dev/null
 docker network create "$network" >/dev/null
 
-# Give Tor a generous grace period on slow CI networks.
+# Give Tor a generous grace period on slow CI networks. Run the service with a
+# read-only root filesystem and only the capabilities needed by the root
+# supervisor and its privilege-dropping wrappers: CHOWN and FOWNER to prepare
+# the Tor volume, DAC_READ_SEARCH to read the 0600 Tor cookie and traverse the
+# 0700 onion directory, SETUID/SETGID for setpriv, and KILL to stop children
+# that have dropped to debian-tor/www-data. All other root capabilities are
+# dropped, the container enforces no-new-privileges, and /tmp is a small
+# noexec tmpfs.
 docker run -d --name "$service_container" --network "$network" \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+  --security-opt no-new-privileges:true \
+  --cap-drop=ALL \
+  --cap-add=CHOWN \
+  --cap-add=DAC_READ_SEARCH \
+  --cap-add=FOWNER \
+  --cap-add=KILL \
+  --cap-add=SETGID \
+  --cap-add=SETUID \
   -e STARTUP_GRACE_SECONDS=300 \
   -p 127.0.0.1:8081:8081 \
   -v "$volume:/var/lib/tor" \
@@ -121,6 +140,7 @@ if [ "$ready" != "1" ]; then
   fail "health endpoint did not become 200"
 fi
 pass "supervisor /health returned 200 (Tor bootstrap/liveness and static-web-server /health are healthy)"
+pass "service container healthy with read-only rootfs, dropped capabilities, and no-new-privileges"
 
 # --- Step 3: static-web-server directly serves the test page -------------
 echo "=== Step 3: static-web-server directly serves test/hello-world page on loopback ==="
@@ -141,13 +161,37 @@ fi
 if ! grep -q 'hello-world' <<<"$direct_body"; then
   fail "direct loopback probe did not contain hello-world content"
 fi
-pass "static-web-server served the test/hello-world page directly on loopback"
+direct_headers="$(docker run --rm --network "container:${service_container}" "$probe_image" \
+  -sS -I --connect-timeout 3 --max-time 10 \
+  http://127.0.0.1:8080/ 2>"$workdir/headers-stderr")" || {
+  cat "$workdir/headers-stderr" >&2 || true
+  fail "direct loopback header probe of static-web-server failed"
+}
+for header in \
+  'x-frame-options: DENY' \
+  'x-content-type-options: nosniff' \
+  "content-security-policy: frame-ancestors 'self'"; do
+  if ! grep -qi "^${header}" <<<"$direct_headers"; then
+    fail "static-web-server response missing security header: $header"
+  fi
+done
+pass "static-web-server served the test/hello-world page directly on loopback with security headers"
 
 # --- Step 4: Tor is actually up ------------------------------------------
 echo "=== Step 4: Tor is actually up (cookie, onion hostname, bootstrap 100%) ==="
 if ! docker exec "$service_container" sh -c 'test -s /var/lib/tor/control_auth_cookie'; then
   fail "Tor control auth cookie is missing or empty"
 fi
+perms="$(docker exec "$service_container" sh -c 'stat -c "%a %U %G" /var/lib/tor /var/lib/tor/onion /var/lib/tor/control_auth_cookie /var/lib/tor/onion/hs_ed25519_secret_key' 2>/dev/null || true)"
+expected_perms=$'700 debian-tor debian-tor\n700 debian-tor debian-tor\n600 debian-tor debian-tor\n600 debian-tor debian-tor'
+if [ "$perms" != "$expected_perms" ]; then
+  printf 'actual permissions:\n%s\nexpected:\n%s\n' "${perms:-<none>}" "$expected_perms" >&2
+  fail "Tor data directory, onion directory, cookie, or onion key permissions are not hardened"
+fi
+if docker exec "$service_container" sh -c 'setpriv --reuid=www-data --regid=www-data --clear-groups --no-new-privs -- test -r /var/lib/tor/onion/hs_ed25519_secret_key' >/dev/null 2>&1; then
+  fail "www-data can read the onion service secret key"
+fi
+pass "Tor data directory, onion keys, and auth cookie are owned by debian-tor with 0700/0600 modes and unreadable by www-data"
 hostname="$(docker exec "$service_container" sh -c 'cat /var/lib/tor/onion/hostname' 2>/dev/null | tr -d '\r\n' || true)"
 if ! [[ "$hostname" =~ ^[a-z2-7]{56}\.onion$ ]]; then
   fail "onion hostname is not a valid 56-character v3 onion address: ${hostname:-<empty>}"

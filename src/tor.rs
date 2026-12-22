@@ -1,18 +1,26 @@
-//! Tor control protocol health checks over TCP with COOKIE authentication.
+//! Tor control protocol health checks over TCP with SAFECOOKIE authentication.
 
 use crate::config::{normalize_hostname, Config};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::Duration;
 
-/// Cookie files are small fixed-size values; refuse to read anything huge.
-const MAX_COOKIE_BYTES: u64 = 1024;
+/// Tor authentication cookies are always exactly 32 bytes (control-spec).
+const COOKIE_LEN: usize = 32;
 /// Maximum number of lines in a single control reply.
 const MAX_REPLY_LINES: usize = 64;
 /// Maximum length of one control reply line.
 const MAX_REPLY_LINE_BYTES: usize = 8 * 1024;
+/// Tor's SAFECOOKIE HMAC uses these fixed strings as the HMAC key, with
+/// `Cookie || ClientNonce || ServerNonce` as the message (control-spec 3.21).
+const SAFECOOKIE_SERVER_HASH_CONSTANT: &[u8] =
+    b"Tor safe cookie authentication server-to-controller hash";
+const SAFECOOKIE_CLIENT_HASH_CONSTANT: &[u8] =
+    b"Tor safe cookie authentication controller-to-server hash";
 
 /// Parsed Tor health information.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,10 +89,12 @@ impl TorChecker {
                 .map_err(|err| format!("clone tor control stream: {err}"))?,
         );
 
-        authenticate_cookie(&mut stream, &mut reader, &cookie)?;
+        authenticate_safecookie(&mut stream, &mut reader, &cookie, &self.cookie_file)?;
         let bootstrap_reply =
-            send_command(&mut stream, &mut reader, "GETINFO status/bootstrap-phase")?;
-        let liveness_reply = send_command(&mut stream, &mut reader, "GETINFO network-liveness")?;
+            send_command(&mut stream, &mut reader, "GETINFO status/bootstrap-phase")
+                .map_err(|err| err.message())?;
+        let liveness_reply = send_command(&mut stream, &mut reader, "GETINFO network-liveness")
+            .map_err(|err| err.message())?;
 
         let bootstrap_raw = extract_value(&bootstrap_reply, "status/bootstrap-phase")
             .ok_or_else(|| "tor reply missing status/bootstrap-phase".to_string())?;
@@ -118,24 +128,52 @@ fn resolve_first(host: &str, port: u16) -> std::io::Result<SocketAddr> {
     })
 }
 
-fn read_cookie(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata = fs::metadata(path)
+/// Read Tor's control authentication cookie. The file must be a regular file
+/// containing exactly 32 bytes, and reads are bounded so a growing or hostile
+/// file cannot be read into memory. The contents are never included in errors.
+fn read_cookie(path: &Path) -> Result<[u8; COOKIE_LEN], String> {
+    // O_NOFOLLOW keeps a symlink at the cookie path from redirecting the read
+    // outside /var/lib/tor. The file is opened first, then bounded and checked
+    // using the opened file descriptor to avoid a path race.
+    let fd = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|err| format!("read tor cookie file {}: {err}", path.display()))?;
+    let file = fs::File::from(fd);
+    let metadata = file
+        .metadata()
         .map_err(|err| format!("read tor cookie metadata {}: {err}", path.display()))?;
-    if metadata.len() == 0 {
-        return Err(format!("tor cookie file {} is empty", path.display()));
-    }
-    if metadata.len() > MAX_COOKIE_BYTES {
+    if !metadata.is_file() {
         return Err(format!(
-            "tor cookie file {} is unexpectedly large ({} bytes)",
+            "tor cookie path {} is not a regular file",
+            path.display()
+        ));
+    }
+    if metadata.len() != COOKIE_LEN as u64 {
+        return Err(format!(
+            "tor cookie file {} must be {COOKIE_LEN} bytes, found {} bytes",
             path.display(),
             metadata.len()
         ));
     }
-    let cookie =
-        fs::read(path).map_err(|err| format!("read tor cookie file {}: {err}", path.display()))?;
-    if cookie.is_empty() {
-        return Err(format!("tor cookie file {} is empty", path.display()));
+
+    // Bound the read even if the file grows after the metadata check.
+    let mut bytes = Vec::with_capacity(COOKIE_LEN + 1);
+    file.take((COOKIE_LEN + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("read tor cookie file {}: {err}", path.display()))?;
+    if bytes.len() != COOKIE_LEN {
+        return Err(format!(
+            "tor cookie file {} must be {COOKIE_LEN} bytes, read {} bytes",
+            path.display(),
+            bytes.len()
+        ));
     }
+
+    let mut cookie = [0u8; COOKIE_LEN];
+    cookie.copy_from_slice(&bytes);
     Ok(cookie)
 }
 
@@ -149,58 +187,183 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Authenticate using a cookie file. Tor accepts the raw cookie as hex for
-/// both COOKIE and SAFECOOKIE authentication; plain COOKIE is sufficient over
-/// a loopback-only control connection and avoids implementing the SAFECOOKIE
-/// challenge exchange. The cookie itself is never logged.
-fn authenticate_cookie(
+fn hex_decode_32(value: &str) -> Result<[u8; 32], String> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 64 {
+        return Err("tor control reply hex value must be 64 hex digits".to_string());
+    }
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let mut out = [0u8; 32];
+    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+        let hi =
+            nibble(pair[0]).ok_or_else(|| "invalid hex digit in tor control reply".to_string())?;
+        let lo =
+            nibble(pair[1]).ok_or_else(|| "invalid hex digit in tor control reply".to_string())?;
+        out[index] = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+/// Compute HMAC-SHA256(key=constant, msg=cookie || client_nonce || server_nonce)
+/// as defined for Tor SAFECOOKIE authentication.
+fn safe_cookie_hmac(
+    constant: &[u8],
+    cookie: &[u8; COOKIE_LEN],
+    client_nonce: &[u8; 32],
+    server_nonce: &[u8; 32],
+) -> [u8; 32] {
+    let mut mac = Hmac::<Sha256>::new_from_slice(constant).expect("HMAC accepts any key length");
+    mac.update(cookie);
+    mac.update(client_nonce);
+    mac.update(server_nonce);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&mac.finalize().into_bytes());
+    out
+}
+
+/// Verify a SAFECOOKIE MAC using `Mac::verify_slice` for constant-time
+/// comparison.
+fn verify_safe_cookie_hmac(
+    constant: &[u8],
+    cookie: &[u8; COOKIE_LEN],
+    client_nonce: &[u8; 32],
+    server_nonce: &[u8; 32],
+    expected: &[u8; 32],
+) -> bool {
+    let mut mac = Hmac::<Sha256>::new_from_slice(constant).expect("HMAC accepts any key length");
+    mac.update(cookie);
+    mac.update(client_nonce);
+    mac.update(server_nonce);
+    mac.verify_slice(expected).is_ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ControlError {
+    Io(String),
+    Protocol(String),
+    Status { code: String, line: String },
+}
+
+impl ControlError {
+    /// Error text for normal control commands, including Tor's status line.
+    fn message(&self) -> String {
+        match self {
+            Self::Io(message) | Self::Protocol(message) => message.clone(),
+            Self::Status { line, .. } => format!("tor control command failed: {line}"),
+        }
+    }
+
+    /// Error text for authentication commands. Server-supplied text is
+    /// omitted so a malformed or hostile reply cannot echo secrets into logs.
+    fn redacted(&self) -> String {
+        match self {
+            Self::Io(message) | Self::Protocol(message) => message.clone(),
+            Self::Status { code, .. } => {
+                format!("tor control authentication failed (status {code})")
+            }
+        }
+    }
+}
+
+/// Authenticate with SAFECOOKIE: ask for supported methods, prove possession
+/// of the cookie without sending it, verify Tor's server hash, then send the
+/// matching controller hash. Secrets never appear in log or error text.
+fn authenticate_safecookie(
     stream: &mut TcpStream,
     reader: &mut BufReader<TcpStream>,
-    cookie: &[u8],
+    cookie: &[u8; COOKIE_LEN],
+    cookie_file: &Path,
 ) -> Result<(), String> {
-    let command = format!("AUTHENTICATE {}", hex_encode(cookie));
-    send_command(stream, reader, &command).map(|_| ())
+    let protocolinfo =
+        send_command(stream, reader, "PROTOCOLINFO 1").map_err(|err| err.redacted())?;
+    verify_protocolinfo(&protocolinfo, cookie_file)?;
+
+    let mut client_nonce = [0u8; 32];
+    getrandom::fill(&mut client_nonce)
+        .map_err(|err| format!("generate tor SAFECOOKIE client nonce: {err}"))?;
+    let challenge_command = format!("AUTHCHALLENGE SAFECOOKIE {}", hex_encode(&client_nonce));
+    let challenge_reply =
+        send_command(stream, reader, &challenge_command).map_err(|err| err.redacted())?;
+    let (server_hash, server_nonce) = parse_authchallenge(&challenge_reply)?;
+
+    if !verify_safe_cookie_hmac(
+        SAFECOOKIE_SERVER_HASH_CONSTANT,
+        cookie,
+        &client_nonce,
+        &server_nonce,
+        &server_hash,
+    ) {
+        return Err("tor SAFECOOKIE server hash verification failed".to_string());
+    }
+
+    let client_hash = safe_cookie_hmac(
+        SAFECOOKIE_CLIENT_HASH_CONSTANT,
+        cookie,
+        &client_nonce,
+        &server_nonce,
+    );
+    let authenticate_command = format!("AUTHENTICATE {}", hex_encode(&client_hash));
+    send_command(stream, reader, &authenticate_command).map_err(|err| err.redacted())?;
+    Ok(())
 }
 
 fn send_command(
     stream: &mut TcpStream,
     reader: &mut BufReader<TcpStream>,
     command: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ControlError> {
     stream
         .write_all(format!("{command}\r\n").as_bytes())
-        .map_err(|err| format!("write tor control command: {err}"))?;
+        .map_err(|err| ControlError::Io(format!("write tor control command: {err}")))?;
     stream
         .flush()
-        .map_err(|err| format!("flush tor control command: {err}"))?;
+        .map_err(|err| ControlError::Io(format!("flush tor control command: {err}")))?;
 
     let mut lines = Vec::new();
     loop {
         if lines.len() >= MAX_REPLY_LINES {
-            return Err("tor control reply has too many lines".to_string());
+            return Err(ControlError::Protocol(
+                "tor control reply has too many lines".to_string(),
+            ));
         }
         let line = read_reply_line(reader)?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.len() < 4 {
-            return Err(format!("malformed tor control reply: {trimmed:?}"));
+            return Err(ControlError::Protocol(
+                "malformed tor control reply".to_string(),
+            ));
         }
         let (code, rest) = trimmed.split_at(3);
         if !code.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(format!("malformed tor control reply code: {trimmed:?}"));
+            return Err(ControlError::Protocol(
+                "malformed tor control reply code".to_string(),
+            ));
         }
         let separator = rest.as_bytes()[0] as char;
         if separator == '+' {
-            return Err("tor control multiline data replies are not supported".to_string());
+            return Err(ControlError::Protocol(
+                "tor control multiline data replies are not supported".to_string(),
+            ));
         }
         if separator != ' ' && separator != '-' {
-            return Err(format!(
-                "malformed tor control reply separator: {trimmed:?}"
+            return Err(ControlError::Protocol(
+                "malformed tor control reply separator".to_string(),
             ));
         }
         lines.push(rest[1..].to_string());
         if separator == ' ' {
             if code != "250" {
-                return Err(format!("tor control command failed: {trimmed}"));
+                return Err(ControlError::Status {
+                    code: code.to_string(),
+                    line: trimmed.to_string(),
+                });
             }
             return Ok(lines);
         }
@@ -208,20 +371,261 @@ fn send_command(
 }
 
 /// Read one control reply line without allowing unbounded memory use.
-fn read_reply_line(reader: &mut BufReader<TcpStream>) -> Result<String, String> {
+fn read_reply_line(reader: &mut BufReader<TcpStream>) -> Result<String, ControlError> {
     let mut line = String::new();
     let limit = MAX_REPLY_LINE_BYTES as u64 + 2;
     let read = reader
         .take(limit)
         .read_line(&mut line)
-        .map_err(|err| format!("read tor control reply: {err}"))?;
+        .map_err(|err| ControlError::Io(format!("read tor control reply: {err}")))?;
     if read == 0 {
-        return Err("tor control connection closed".to_string());
+        return Err(ControlError::Io(
+            "tor control connection closed".to_string(),
+        ));
     }
     if line.len() > MAX_REPLY_LINE_BYTES {
-        return Err("tor control reply line is too long".to_string());
+        return Err(ControlError::Protocol(
+            "tor control reply line is too long".to_string(),
+        ));
     }
     Ok(line)
+}
+
+/// Parse a control reply fragment into key/value tokens. Bare keywords have a
+/// `None` value. Quoted values follow control-spec QuotedString/CString rules:
+/// backslash escapes `n`, `t`, `r`, and up to three octal digits are decoded;
+/// any other backslash escapes the following character literally.
+fn parse_key_value_tokens(input: &str) -> Result<Vec<(String, Option<String>)>, String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        while index < chars.len() && chars[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= chars.len() {
+            break;
+        }
+
+        let key_start = index;
+        while index < chars.len()
+            && !chars[index].is_ascii_whitespace()
+            && chars[index] != '='
+            && chars[index] != '"'
+        {
+            index += 1;
+        }
+        let key: String = chars[key_start..index].iter().collect();
+        if key.is_empty() || (index < chars.len() && chars[index] == '"') {
+            return Err("malformed tor control reply token".to_string());
+        }
+
+        if index < chars.len() && chars[index] == '=' {
+            index += 1;
+            if index >= chars.len() {
+                return Err("missing value in tor control reply".to_string());
+            }
+            if chars[index] == '"' {
+                index += 1;
+                let mut value = String::new();
+                let mut closed = false;
+                while index < chars.len() {
+                    match chars[index] {
+                        '"' => {
+                            index += 1;
+                            closed = true;
+                            break;
+                        }
+                        '\\' => {
+                            index += 1;
+                            if index >= chars.len() {
+                                return Err("unterminated escape in tor control reply".to_string());
+                            }
+                            let escaped = chars[index];
+                            index += 1;
+                            match escaped {
+                                'n' => value.push('\n'),
+                                't' => value.push('\t'),
+                                'r' => value.push('\r'),
+                                '0'..='7' => {
+                                    let mut octal = (escaped as u8 - b'0') as u32;
+                                    let mut digits = 1;
+                                    while digits < 3
+                                        && index < chars.len()
+                                        && ('0'..='7').contains(&chars[index])
+                                    {
+                                        octal = octal * 8 + (chars[index] as u8 - b'0') as u32;
+                                        index += 1;
+                                        digits += 1;
+                                    }
+                                    if octal > 255 {
+                                        return Err(
+                                            "octal escape out of range in tor control reply"
+                                                .to_string(),
+                                        );
+                                    }
+                                    value.push(char::from_u32(octal).ok_or_else(|| {
+                                        "invalid octal escape in tor control reply".to_string()
+                                    })?);
+                                }
+                                other => value.push(other),
+                            }
+                        }
+                        other => {
+                            value.push(other);
+                            index += 1;
+                        }
+                    }
+                }
+                if !closed {
+                    return Err("unterminated quoted string in tor control reply".to_string());
+                }
+                if index < chars.len() && !chars[index].is_ascii_whitespace() {
+                    return Err(
+                        "unexpected characters after quoted string in tor control reply"
+                            .to_string(),
+                    );
+                }
+                tokens.push((key, Some(value)));
+            } else {
+                let value_start = index;
+                while index < chars.len() && !chars[index].is_ascii_whitespace() {
+                    if chars[index] == '"' {
+                        return Err("unexpected quote in tor control reply".to_string());
+                    }
+                    index += 1;
+                }
+                tokens.push((key, Some(chars[value_start..index].iter().collect())));
+            }
+        } else {
+            tokens.push((key, None));
+        }
+    }
+    Ok(tokens)
+}
+
+/// Parse PROTOCOLINFO and require SAFECOOKIE and a matching COOKIEFILE.
+fn verify_protocolinfo(lines: &[String], expected_cookie_file: &Path) -> Result<(), String> {
+    let Some(first) = lines.first() else {
+        return Err("tor PROTOCOLINFO reply is empty".to_string());
+    };
+    let mut first_parts = first.split_whitespace();
+    if first_parts.next() != Some("PROTOCOLINFO") || first_parts.next() != Some("1") {
+        return Err("unexpected tor PROTOCOLINFO reply".to_string());
+    }
+
+    let mut auth_seen = false;
+    let mut supports_safecookie = false;
+    let mut methods_seen = false;
+    let mut reported_cookie_file: Option<String> = None;
+    let mut cookie_file_seen = false;
+
+    for line in lines.iter().skip(1) {
+        let tokens = parse_key_value_tokens(line)?;
+        let Some((keyword, _)) = tokens.first() else {
+            continue;
+        };
+        if keyword != "AUTH" {
+            continue;
+        }
+        if auth_seen {
+            return Err("duplicate tor PROTOCOLINFO AUTH line".to_string());
+        }
+        auth_seen = true;
+        for (key, value) in tokens.iter().skip(1) {
+            match key.as_str() {
+                "METHODS" => {
+                    if methods_seen {
+                        return Err("duplicate tor PROTOCOLINFO METHODS field".to_string());
+                    }
+                    methods_seen = true;
+                    let value = value
+                        .as_deref()
+                        .ok_or_else(|| "tor PROTOCOLINFO METHODS has no value".to_string())?;
+                    supports_safecookie = value.split(',').any(|m| m == "SAFECOOKIE");
+                }
+                "COOKIEFILE" => {
+                    if cookie_file_seen {
+                        return Err("duplicate tor PROTOCOLINFO COOKIEFILE field".to_string());
+                    }
+                    cookie_file_seen = true;
+                    let value = value
+                        .as_deref()
+                        .ok_or_else(|| "tor PROTOCOLINFO COOKIEFILE has no value".to_string())?;
+                    reported_cookie_file = Some(value.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !auth_seen {
+        return Err("tor PROTOCOLINFO reply missing AUTH line".to_string());
+    }
+    if !methods_seen {
+        return Err("tor PROTOCOLINFO reply missing METHODS field".to_string());
+    }
+    if !supports_safecookie {
+        return Err("tor control does not advertise SAFECOOKIE authentication".to_string());
+    }
+    let Some(reported_cookie_file) = reported_cookie_file else {
+        return Err("tor PROTOCOLINFO reply missing COOKIEFILE".to_string());
+    };
+    if Path::new(&reported_cookie_file) != expected_cookie_file {
+        return Err(
+            "tor control cookie file path does not match configured cookie file".to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn parse_authchallenge(lines: &[String]) -> Result<([u8; 32], [u8; 32]), String> {
+    if lines.len() != 1 {
+        return Err("malformed tor AUTHCHALLENGE reply".to_string());
+    }
+    let tokens = parse_key_value_tokens(&lines[0])?;
+    let Some((keyword, _)) = tokens.first() else {
+        return Err("malformed tor AUTHCHALLENGE reply".to_string());
+    };
+    if keyword != "AUTHCHALLENGE" {
+        return Err("unexpected tor AUTHCHALLENGE reply".to_string());
+    }
+
+    let mut server_hash: Option<String> = None;
+    let mut server_nonce: Option<String> = None;
+    for (key, value) in tokens.iter().skip(1) {
+        match key.as_str() {
+            "SERVERHASH" => {
+                if server_hash.is_some() {
+                    return Err("duplicate SERVERHASH in tor AUTHCHALLENGE reply".to_string());
+                }
+                let value = value
+                    .as_deref()
+                    .ok_or_else(|| "tor AUTHCHALLENGE SERVERHASH has no value".to_string())?;
+                server_hash = Some(value.to_string());
+            }
+            "SERVERNONCE" => {
+                if server_nonce.is_some() {
+                    return Err("duplicate SERVERNONCE in tor AUTHCHALLENGE reply".to_string());
+                }
+                let value = value
+                    .as_deref()
+                    .ok_or_else(|| "tor AUTHCHALLENGE SERVERNONCE has no value".to_string())?;
+                server_nonce = Some(value.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    let server_hash =
+        server_hash.ok_or_else(|| "tor AUTHCHALLENGE reply missing SERVERHASH".to_string())?;
+    let server_nonce =
+        server_nonce.ok_or_else(|| "tor AUTHCHALLENGE reply missing SERVERNONCE".to_string())?;
+    let server_hash = hex_decode_32(&server_hash)
+        .map_err(|_| "invalid SERVERHASH in tor AUTHCHALLENGE reply".to_string())?;
+    let server_nonce = hex_decode_32(&server_nonce)
+        .map_err(|_| "invalid SERVERNONCE in tor AUTHCHALLENGE reply".to_string())?;
+    Ok((server_hash, server_nonce))
 }
 
 fn extract_value<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
@@ -286,7 +690,6 @@ pub fn verify_hostname(expected: &str, hostname_file: &Path) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
     use std::net::TcpListener;
     use std::thread;
 
@@ -354,10 +757,34 @@ mod tests {
     }
 
     #[test]
-    fn tor_checker_authenticates_and_reads_status_from_fake_control() {
-        let cookie_path = unique_temp_file("cookie");
-        let cookie = [0xde, 0xad, 0xbe, 0xef];
-        fs::write(&cookie_path, cookie).unwrap();
+    fn read_cookie_requires_exactly_32_bytes() {
+        let path = unique_temp_file("cookie-size");
+        fs::write(&path, [0u8; 31]).unwrap();
+        assert!(read_cookie(&path).unwrap_err().contains("32 bytes"));
+        fs::write(&path, [0u8; 33]).unwrap();
+        assert!(read_cookie(&path).unwrap_err().contains("32 bytes"));
+        fs::write(&path, [0x5a; 32]).unwrap();
+        assert_eq!(read_cookie(&path).unwrap(), [0x5a; 32]);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn read_cookie_rejects_symlink() {
+        let target = unique_temp_file("cookie-target");
+        fs::write(&target, [0x5a; COOKIE_LEN]).unwrap();
+        let link = unique_temp_file("cookie-link");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_cookie(&link).unwrap_err();
+        assert!(err.contains("cookie file"), "{err}");
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_file(&target);
+    }
+
+    #[test]
+    fn rejects_protocolinfo_with_mismatched_cookie_file() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-path-mismatch", &cookie);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
@@ -365,34 +792,107 @@ mod tests {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim(), "AUTHENTICATE deadbeef");
-            stream.write_all(b"250 OK\r\n").unwrap();
-
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim(), "GETINFO status/bootstrap-phase");
             stream
                 .write_all(
-                    b"250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"\r\n250 OK\r\n",
+                    b"250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"/tmp/other-cookie\"\r\n250 OK\r\n",
                 )
                 .unwrap();
-
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim(), "GETINFO network-liveness");
-            stream.write_all(b"250 network-liveness=up\r\n").unwrap();
-            let mut drain = [0u8; 1];
-            let _ = stream.read(&mut drain);
         });
 
-        let checker = TorChecker {
-            control_host: "127.0.0.1".to_string(),
-            control_port: port,
-            cookie_file: cookie_path.clone(),
-            onion_hostname: None,
-            onion_hostname_file: unique_temp_file("unused-hostname"),
-            timeout: Duration::from_secs(2),
-        };
+        let checker = checker_for(port, cookie_path.clone());
+        let err = checker.check().unwrap_err();
+        assert!(err.contains("cookie file path"), "{err}");
+        server.join().unwrap();
+        let _ = fs::remove_file(&cookie_path);
+    }
+
+    #[test]
+    fn parse_key_value_tokens_handles_quotes_and_escapes() {
+        let tokens = parse_key_value_tokens(
+            r#"AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE="/tmp/a\"b\\c\td\101""#,
+        )
+        .unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                ("AUTH".to_string(), None),
+                ("METHODS".to_string(), Some("COOKIE,SAFECOOKIE".to_string())),
+                (
+                    "COOKIEFILE".to_string(),
+                    Some("/tmp/a\"b\\c\tdA".to_string())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn safe_cookie_hmac_matches_tor_vectors() {
+        // Independent vector computed with Python's hmac/hashlib for
+        // key = fixed constant and message = cookie || client_nonce || server_nonce.
+        let cookie: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let client_nonce: [u8; 32] = std::array::from_fn(|i| 0x20 + i as u8);
+        let server_nonce: [u8; 32] = std::array::from_fn(|i| 0x40 + i as u8);
+
+        let server_hash = safe_cookie_hmac(
+            SAFECOOKIE_SERVER_HASH_CONSTANT,
+            &cookie,
+            &client_nonce,
+            &server_nonce,
+        );
+        assert_eq!(
+            hex_encode(&server_hash),
+            "3c8780ab52365c0d080750447e5f64dabc00428c6c434579c2043e18c1f85389"
+        );
+        let client_hash = safe_cookie_hmac(
+            SAFECOOKIE_CLIENT_HASH_CONSTANT,
+            &cookie,
+            &client_nonce,
+            &server_nonce,
+        );
+        assert_eq!(
+            hex_encode(&client_hash),
+            "b47642df2d5abb84f69e6d02d41bed6b44aee33e69562528a82166fc98bc0b1e"
+        );
+        assert!(verify_safe_cookie_hmac(
+            SAFECOOKIE_SERVER_HASH_CONSTANT,
+            &cookie,
+            &client_nonce,
+            &server_nonce,
+            &server_hash
+        ));
+        let mut bad_hash = server_hash;
+        bad_hash[0] ^= 0x01;
+        assert!(!verify_safe_cookie_hmac(
+            SAFECOOKIE_SERVER_HASH_CONSTANT,
+            &cookie,
+            &client_nonce,
+            &server_nonce,
+            &bad_hash
+        ));
+    }
+
+    #[test]
+    fn tor_checker_authenticates_with_safecookie_from_fake_control() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-ok", &cookie);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_cookie_path = cookie_path.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            serve_safecookie_and_status(
+                &mut stream,
+                &mut reader,
+                &cookie,
+                &server_cookie_path,
+                100,
+                true,
+            )
+            .unwrap();
+        });
+
+        let checker = checker_for(port, cookie_path.clone());
         let status = checker.check().expect("fake tor is healthy");
         assert!(status.is_healthy());
         assert_eq!(status.bootstrap_progress, 100);
@@ -401,34 +901,327 @@ mod tests {
     }
 
     #[test]
-    fn tor_checker_reports_auth_failure_without_leaking_cookie() {
-        let cookie_path = unique_temp_file("cookie-authfail");
-        fs::write(&cookie_path, [0xaa, 0xbb]).unwrap();
+    fn rejects_protocolinfo_without_safecookie() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-no-safe", &cookie);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let server_cookie_path = cookie_path.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "PROTOCOLINFO 1");
+            stream
+                .write_all(
+                    format!(
+                        "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE COOKIEFILE=\"{}\"\r\n250 OK\r\n",
+                        server_cookie_path.display()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        });
+
+        let checker = checker_for(port, cookie_path.clone());
+        let err = checker.check().unwrap_err();
+        assert!(err.contains("SAFECOOKIE"), "{err}");
+        assert!(!err.contains(&hex_encode(&cookie)), "{err}");
+        server.join().unwrap();
+        let _ = fs::remove_file(&cookie_path);
+    }
+
+    #[test]
+    fn rejects_bad_server_hash_without_leaking_secrets() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-bad-hash", &cookie);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_cookie_path = cookie_path.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "PROTOCOLINFO 1");
+            stream
+                .write_all(
+                    format!(
+                        "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"{}\"\r\n250 OK\r\n",
+                        server_cookie_path.display()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let command = line.trim();
+            let client_nonce_hex = command.strip_prefix("AUTHCHALLENGE SAFECOOKIE ").unwrap();
+            let client_nonce = hex_decode_32(client_nonce_hex).unwrap();
+            let server_nonce = [0x33; 32];
+            let mut wrong_hash = safe_cookie_hmac(
+                SAFECOOKIE_SERVER_HASH_CONSTANT,
+                &cookie,
+                &client_nonce,
+                &server_nonce,
+            );
+            wrong_hash[0] ^= 0xff;
+            stream
+                .write_all(
+                    format!(
+                        "250 AUTHCHALLENGE SERVERHASH={} SERVERNONCE={}\r\n",
+                        hex_encode(&wrong_hash),
+                        hex_encode(&server_nonce)
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        });
+
+        let checker = checker_for(port, cookie_path.clone());
+        let err = checker.check().unwrap_err();
+        assert!(err.contains("server hash"), "{err}");
+        assert!(!err.contains(&hex_encode(&cookie)), "{err}");
+        assert!(!err.contains("AUTHENTICATE"), "{err}");
+        server.join().unwrap();
+        let _ = fs::remove_file(&cookie_path);
+    }
+
+    #[test]
+    fn rejects_malformed_server_nonce() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-bad-nonce", &cookie);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_cookie_path = cookie_path.clone();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             stream
-                .write_all(b"515 Authentication failed: Wrong length\r\n")
+                .write_all(
+                    format!(
+                        "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"{}\"\r\n250 OK\r\n",
+                        server_cookie_path.display()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "250 AUTHCHALLENGE SERVERHASH={} SERVERNONCE=abcd\r\n",
+                        "00".repeat(32)
+                    )
+                    .as_bytes(),
+                )
                 .unwrap();
         });
 
-        let checker = TorChecker {
+        let checker = checker_for(port, cookie_path.clone());
+        let err = checker.check().unwrap_err();
+        assert!(err.contains("SERVERNONCE"), "{err}");
+        assert!(!err.contains(&hex_encode(&cookie)), "{err}");
+        server.join().unwrap();
+        let _ = fs::remove_file(&cookie_path);
+    }
+
+    #[test]
+    fn auth_failure_is_redacted() {
+        let cookie = [0x5a; COOKIE_LEN];
+        let cookie_path = write_cookie("cookie-authfail", &cookie);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_cookie_path = cookie_path.clone();
+        let (hash_tx, hash_rx) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"{}\"\r\n250 OK\r\n",
+                        server_cookie_path.display()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let client_nonce = hex_decode_32(
+                line.trim()
+                    .strip_prefix("AUTHCHALLENGE SAFECOOKIE ")
+                    .unwrap(),
+            )
+            .unwrap();
+            let server_nonce = [0x44; 32];
+            let server_hash = safe_cookie_hmac(
+                SAFECOOKIE_SERVER_HASH_CONSTANT,
+                &cookie,
+                &client_nonce,
+                &server_nonce,
+            );
+            stream
+                .write_all(
+                    format!(
+                        "250 AUTHCHALLENGE SERVERHASH={} SERVERNONCE={}\r\n",
+                        hex_encode(&server_hash),
+                        hex_encode(&server_nonce)
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let expected_client_hash = safe_cookie_hmac(
+                SAFECOOKIE_CLIENT_HASH_CONSTANT,
+                &cookie,
+                &client_nonce,
+                &server_nonce,
+            );
+            let expected_client_hash_hex = hex_encode(&expected_client_hash);
+            assert_eq!(
+                line.trim(),
+                format!("AUTHENTICATE {expected_client_hash_hex}")
+            );
+            hash_tx.send(expected_client_hash_hex.clone()).unwrap();
+            // Deliberately echo sensitive values in the server error text to
+            // prove the client does not copy server text into errors.
+            stream
+                .write_all(
+                    format!(
+                        "515 Authentication failed: {} {}\r\n",
+                        hex_encode(&cookie),
+                        expected_client_hash_hex
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        });
+
+        let checker = checker_for(port, cookie_path.clone());
+        let err = checker.check().unwrap_err();
+        let client_hash_hex = hash_rx.recv().unwrap();
+        assert!(err.contains("authentication failed"), "{err}");
+        assert!(err.contains("status 515"), "{err}");
+        assert!(!err.contains(&hex_encode(&cookie)), "{err}");
+        assert!(!err.contains(&client_hash_hex), "{err}");
+        server.join().unwrap();
+        let _ = fs::remove_file(&cookie_path);
+    }
+
+    fn checker_for(port: u16, cookie_path: std::path::PathBuf) -> TorChecker {
+        TorChecker {
             control_host: "127.0.0.1".to_string(),
             control_port: port,
-            cookie_file: cookie_path.clone(),
+            cookie_file: cookie_path,
             onion_hostname: None,
             onion_hostname_file: unique_temp_file("unused-hostname"),
             timeout: Duration::from_secs(2),
-        };
-        let err = checker.check().unwrap_err();
-        assert!(err.contains("Authentication failed"), "{err}");
-        assert!(!err.contains("aabb"), "{err}");
-        server.join().unwrap();
-        let _ = fs::remove_file(&cookie_path);
+        }
+    }
+
+    fn write_cookie(prefix: &str, cookie: &[u8; COOKIE_LEN]) -> std::path::PathBuf {
+        let path = unique_temp_file(prefix);
+        fs::write(&path, cookie).unwrap();
+        path
+    }
+
+    /// Minimal fake Tor control server implementing the SAFECOOKIE flow and
+    /// the two GETINFO commands used by the supervisor.
+    fn serve_safecookie_and_status(
+        stream: &mut TcpStream,
+        reader: &mut BufReader<TcpStream>,
+        cookie: &[u8; COOKIE_LEN],
+        cookie_file: &Path,
+        bootstrap: u8,
+        liveness_up: bool,
+    ) -> Result<(), String> {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line.trim() != "PROTOCOLINFO 1" {
+            return Err("expected PROTOCOLINFO 1".to_string());
+        }
+        stream
+            .write_all(
+                format!(
+                    "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"{}\"\r\n250-VERSION Tor=\"0.4.9.15\"\r\n250 OK\r\n",
+                    cookie_file.display()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let client_nonce_hex = line
+            .trim()
+            .strip_prefix("AUTHCHALLENGE SAFECOOKIE ")
+            .ok_or_else(|| "expected AUTHCHALLENGE".to_string())?;
+        let client_nonce =
+            hex_decode_32(client_nonce_hex).map_err(|_| "bad client nonce".to_string())?;
+        let server_nonce = [0x77; 32];
+        let server_hash = safe_cookie_hmac(
+            SAFECOOKIE_SERVER_HASH_CONSTANT,
+            cookie,
+            &client_nonce,
+            &server_nonce,
+        );
+        stream
+            .write_all(
+                format!(
+                    "250 AUTHCHALLENGE SERVERHASH={} SERVERNONCE={}\r\n",
+                    hex_encode(&server_hash),
+                    hex_encode(&server_nonce)
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let expected_client_hash = safe_cookie_hmac(
+            SAFECOOKIE_CLIENT_HASH_CONSTANT,
+            cookie,
+            &client_nonce,
+            &server_nonce,
+        );
+        if line.trim() != format!("AUTHENTICATE {}", hex_encode(&expected_client_hash)) {
+            stream.write_all(b"515 Authentication failed\r\n").unwrap();
+            return Err("client hash mismatch".to_string());
+        }
+        stream.write_all(b"250 OK\r\n").unwrap();
+
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        if line.trim() != "GETINFO status/bootstrap-phase" {
+            return Err("expected GETINFO status/bootstrap-phase".to_string());
+        }
+        stream
+            .write_all(
+                format!(
+                    "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS={bootstrap} TAG=done SUMMARY=\"Done\"\r\n250 OK\r\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        if line.trim() != "GETINFO network-liveness" {
+            return Err("expected GETINFO network-liveness".to_string());
+        }
+        let state = if liveness_up { "up" } else { "down" };
+        stream
+            .write_all(format!("250 network-liveness={state}\r\n").as_bytes())
+            .unwrap();
+        Ok(())
     }
 
     fn unique_temp_file(prefix: &str) -> std::path::PathBuf {
