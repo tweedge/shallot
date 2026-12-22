@@ -154,7 +154,10 @@ fn terminate_children(children: &mut [ManagedChild], timeout: Duration) {
 }
 
 /// Build static-web-server arguments with the security hardening flags made
-/// explicit rather than relying only on upstream defaults.
+/// explicit rather than relying only on upstream defaults. The pinned
+/// static-web-server 2.44.4 defines these as optional-value boolean flags
+/// (`--flag [<FLAG>]`) and accepts both bare flags and `--flag=true/false`;
+/// explicit values are used so the intended security posture is unambiguous.
 fn build_web_args(cfg: &Config) -> Vec<String> {
     vec![
         "--host".to_string(),

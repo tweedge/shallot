@@ -3,10 +3,12 @@
 use crate::config::{normalize_hostname, Config};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Tor authentication cookies are always exactly 32 bytes (control-spec).
@@ -133,11 +135,16 @@ fn resolve_first(host: &str, port: u16) -> std::io::Result<SocketAddr> {
 /// file cannot be read into memory. The contents are never included in errors.
 fn read_cookie(path: &Path) -> Result<[u8; COOKIE_LEN], String> {
     // O_NOFOLLOW keeps a symlink at the cookie path from redirecting the read
-    // outside /var/lib/tor. The file is opened first, then bounded and checked
-    // using the opened file descriptor to avoid a path race.
+    // outside /var/lib/tor. O_NONBLOCK keeps a FIFO at the cookie path from
+    // blocking the open until a writer appears; the file type check below
+    // rejects it. The file is opened first, then bounded and checked using the
+    // opened file descriptor to avoid a path race.
     let fd = rustix::fs::open(
         path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::NONBLOCK
+            | rustix::fs::OFlags::CLOEXEC,
         rustix::fs::Mode::empty(),
     )
     .map_err(|err| format!("read tor cookie file {}: {err}", path.display()))?;
@@ -391,70 +398,76 @@ fn read_reply_line(reader: &mut BufReader<TcpStream>) -> Result<String, ControlE
     Ok(line)
 }
 
+type KeyValueToken = (String, Option<Vec<u8>>);
+
 /// Parse a control reply fragment into key/value tokens. Bare keywords have a
 /// `None` value. Quoted values follow control-spec QuotedString/CString rules:
-/// backslash escapes `n`, `t`, `r`, and up to three octal digits are decoded;
-/// any other backslash escapes the following character literally.
-fn parse_key_value_tokens(input: &str) -> Result<Vec<(String, Option<String>)>, String> {
-    let chars: Vec<char> = input.chars().collect();
+/// backslash escapes `n`, `t`, `r`, and up to three octal digits are decoded
+/// as raw bytes; any other backslash escapes the following character
+/// literally. Values are kept as bytes because CString escapes can represent
+/// arbitrary (including non-UTF-8) path bytes.
+fn parse_key_value_tokens(input: &str) -> Result<Vec<KeyValueToken>, String> {
+    let bytes = input.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0;
-    while index < chars.len() {
-        while index < chars.len() && chars[index].is_ascii_whitespace() {
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
             index += 1;
         }
-        if index >= chars.len() {
+        if index >= bytes.len() {
             break;
         }
 
         let key_start = index;
-        while index < chars.len()
-            && !chars[index].is_ascii_whitespace()
-            && chars[index] != '='
-            && chars[index] != '"'
+        while index < bytes.len()
+            && !bytes[index].is_ascii_whitespace()
+            && bytes[index] != b'='
+            && bytes[index] != b'"'
         {
             index += 1;
         }
-        let key: String = chars[key_start..index].iter().collect();
-        if key.is_empty() || (index < chars.len() && chars[index] == '"') {
+        let key = std::str::from_utf8(&bytes[key_start..index])
+            .map_err(|_| "malformed tor control reply token".to_string())?
+            .to_string();
+        if key.is_empty() || (index < bytes.len() && bytes[index] == b'"') {
             return Err("malformed tor control reply token".to_string());
         }
 
-        if index < chars.len() && chars[index] == '=' {
+        if index < bytes.len() && bytes[index] == b'=' {
             index += 1;
-            if index >= chars.len() {
+            if index >= bytes.len() {
                 return Err("missing value in tor control reply".to_string());
             }
-            if chars[index] == '"' {
+            if bytes[index] == b'"' {
                 index += 1;
-                let mut value = String::new();
+                let mut value = Vec::new();
                 let mut closed = false;
-                while index < chars.len() {
-                    match chars[index] {
-                        '"' => {
+                while index < bytes.len() {
+                    match bytes[index] {
+                        b'"' => {
                             index += 1;
                             closed = true;
                             break;
                         }
-                        '\\' => {
+                        b'\\' => {
                             index += 1;
-                            if index >= chars.len() {
+                            if index >= bytes.len() {
                                 return Err("unterminated escape in tor control reply".to_string());
                             }
-                            let escaped = chars[index];
+                            let escaped = bytes[index];
                             index += 1;
                             match escaped {
-                                'n' => value.push('\n'),
-                                't' => value.push('\t'),
-                                'r' => value.push('\r'),
-                                '0'..='7' => {
-                                    let mut octal = (escaped as u8 - b'0') as u32;
+                                b'n' => value.push(b'\n'),
+                                b't' => value.push(b'\t'),
+                                b'r' => value.push(b'\r'),
+                                b'0'..=b'7' => {
+                                    let mut octal = (escaped - b'0') as u32;
                                     let mut digits = 1;
                                     while digits < 3
-                                        && index < chars.len()
-                                        && ('0'..='7').contains(&chars[index])
+                                        && index < bytes.len()
+                                        && (b'0'..=b'7').contains(&bytes[index])
                                     {
-                                        octal = octal * 8 + (chars[index] as u8 - b'0') as u32;
+                                        octal = octal * 8 + (bytes[index] - b'0') as u32;
                                         index += 1;
                                         digits += 1;
                                     }
@@ -464,9 +477,7 @@ fn parse_key_value_tokens(input: &str) -> Result<Vec<(String, Option<String>)>, 
                                                 .to_string(),
                                         );
                                     }
-                                    value.push(char::from_u32(octal).ok_or_else(|| {
-                                        "invalid octal escape in tor control reply".to_string()
-                                    })?);
+                                    value.push(octal as u8);
                                 }
                                 other => value.push(other),
                             }
@@ -480,7 +491,7 @@ fn parse_key_value_tokens(input: &str) -> Result<Vec<(String, Option<String>)>, 
                 if !closed {
                     return Err("unterminated quoted string in tor control reply".to_string());
                 }
-                if index < chars.len() && !chars[index].is_ascii_whitespace() {
+                if index < bytes.len() && !bytes[index].is_ascii_whitespace() {
                     return Err(
                         "unexpected characters after quoted string in tor control reply"
                             .to_string(),
@@ -489,13 +500,13 @@ fn parse_key_value_tokens(input: &str) -> Result<Vec<(String, Option<String>)>, 
                 tokens.push((key, Some(value)));
             } else {
                 let value_start = index;
-                while index < chars.len() && !chars[index].is_ascii_whitespace() {
-                    if chars[index] == '"' {
+                while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
+                    if bytes[index] == b'"' {
                         return Err("unexpected quote in tor control reply".to_string());
                     }
                     index += 1;
                 }
-                tokens.push((key, Some(chars[value_start..index].iter().collect())));
+                tokens.push((key, Some(bytes[value_start..index].to_vec())));
             }
         } else {
             tokens.push((key, None));
@@ -517,7 +528,7 @@ fn verify_protocolinfo(lines: &[String], expected_cookie_file: &Path) -> Result<
     let mut auth_seen = false;
     let mut supports_safecookie = false;
     let mut methods_seen = false;
-    let mut reported_cookie_file: Option<String> = None;
+    let mut reported_cookie_file: Option<PathBuf> = None;
     let mut cookie_file_seen = false;
 
     for line in lines.iter().skip(1) {
@@ -542,6 +553,8 @@ fn verify_protocolinfo(lines: &[String], expected_cookie_file: &Path) -> Result<
                     let value = value
                         .as_deref()
                         .ok_or_else(|| "tor PROTOCOLINFO METHODS has no value".to_string())?;
+                    let value = std::str::from_utf8(value)
+                        .map_err(|_| "malformed tor PROTOCOLINFO METHODS value".to_string())?;
                     supports_safecookie = value.split(',').any(|m| m == "SAFECOOKIE");
                 }
                 "COOKIEFILE" => {
@@ -552,7 +565,7 @@ fn verify_protocolinfo(lines: &[String], expected_cookie_file: &Path) -> Result<
                     let value = value
                         .as_deref()
                         .ok_or_else(|| "tor PROTOCOLINFO COOKIEFILE has no value".to_string())?;
-                    reported_cookie_file = Some(value.to_string());
+                    reported_cookie_file = Some(PathBuf::from(OsStr::from_bytes(value)));
                 }
                 _ => {}
             }
@@ -571,7 +584,7 @@ fn verify_protocolinfo(lines: &[String], expected_cookie_file: &Path) -> Result<
     let Some(reported_cookie_file) = reported_cookie_file else {
         return Err("tor PROTOCOLINFO reply missing COOKIEFILE".to_string());
     };
-    if Path::new(&reported_cookie_file) != expected_cookie_file {
+    if reported_cookie_file != expected_cookie_file {
         return Err(
             "tor control cookie file path does not match configured cookie file".to_string(),
         );
@@ -602,6 +615,8 @@ fn parse_authchallenge(lines: &[String]) -> Result<([u8; 32], [u8; 32]), String>
                 let value = value
                     .as_deref()
                     .ok_or_else(|| "tor AUTHCHALLENGE SERVERHASH has no value".to_string())?;
+                let value = std::str::from_utf8(value)
+                    .map_err(|_| "invalid SERVERHASH in tor AUTHCHALLENGE reply".to_string())?;
                 server_hash = Some(value.to_string());
             }
             "SERVERNONCE" => {
@@ -611,6 +626,8 @@ fn parse_authchallenge(lines: &[String]) -> Result<([u8; 32], [u8; 32]), String>
                 let value = value
                     .as_deref()
                     .ok_or_else(|| "tor AUTHCHALLENGE SERVERNONCE has no value".to_string())?;
+                let value = std::str::from_utf8(value)
+                    .map_err(|_| "invalid SERVERNONCE in tor AUTHCHALLENGE reply".to_string())?;
                 server_nonce = Some(value.to_string());
             }
             _ => {}
@@ -782,6 +799,28 @@ mod tests {
     }
 
     #[test]
+    fn read_cookie_rejects_fifo_without_blocking() {
+        let path = unique_temp_file("cookie-fifo");
+        fs::remove_file(&path).unwrap();
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .expect("create fifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo_path = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_cookie(&fifo_path));
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("read_cookie blocked on a FIFO");
+        assert!(result.unwrap_err().contains("is not a regular file"));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn rejects_protocolinfo_with_mismatched_cookie_file() {
         let cookie = [0x5a; COOKIE_LEN];
         let cookie_path = write_cookie("cookie-path-mismatch", &cookie);
@@ -816,13 +855,36 @@ mod tests {
             tokens,
             vec![
                 ("AUTH".to_string(), None),
-                ("METHODS".to_string(), Some("COOKIE,SAFECOOKIE".to_string())),
-                (
-                    "COOKIEFILE".to_string(),
-                    Some("/tmp/a\"b\\c\tdA".to_string())
-                ),
+                ("METHODS".to_string(), Some(b"COOKIE,SAFECOOKIE".to_vec())),
+                ("COOKIEFILE".to_string(), Some(b"/tmp/a\"b\\c\tdA".to_vec())),
             ]
         );
+    }
+
+    #[test]
+    fn octal_escapes_decode_to_raw_bytes_for_cookie_path_matching() {
+        // Tor C-escapes non-ASCII path bytes as octal: \303\251 is UTF-8 "é".
+        let tokens = parse_key_value_tokens(r#"COOKIEFILE="/tmp/caf\303\251""#).unwrap();
+        assert_eq!(
+            tokens,
+            vec![("COOKIEFILE".to_string(), Some(b"/tmp/caf\xc3\xa9".to_vec()))]
+        );
+
+        let expected = PathBuf::from(OsStr::from_bytes(b"/tmp/caf\xc3\xa9"));
+        let lines = vec![
+            "PROTOCOLINFO 1".to_string(),
+            r#"AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE="/tmp/caf\303\251""#.to_string(),
+        ];
+        assert!(verify_protocolinfo(&lines, &expected).is_ok());
+
+        // Non-UTF-8 bytes also round-trip instead of turning into replacement
+        // characters or multi-byte encodings.
+        let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/caf\xff"));
+        let lines = vec![
+            "PROTOCOLINFO 1".to_string(),
+            r#"AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE="/tmp/caf\377""#.to_string(),
+        ];
+        assert!(verify_protocolinfo(&lines, &non_utf8).is_ok());
     }
 
     #[test]
