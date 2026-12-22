@@ -24,8 +24,12 @@ jobs:
 
       - name: Lint shell scripts
         run: |
-          shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh
-          bash -n docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh
+          shellcheck docker/run-tor.sh
+          shellcheck docker/run-web.sh
+          shellcheck scripts/integration-test.sh
+          bash -n docker/run-tor.sh
+          bash -n docker/run-web.sh
+          bash -n scripts/integration-test.sh
 
       - name: Build image
         run: docker build --tag shallot:test .

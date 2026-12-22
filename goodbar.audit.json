@@ -505,7 +505,7 @@
         {
           "file": ".github/workflows/container.yml",
           "line": 27,
-          "text": "shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
+          "text": "shellcheck docker/run-tor.sh"
         }
       ],
       "how": "Scans workflow command text for linters in command position.",
@@ -547,8 +547,8 @@
         },
         {
           "file": ".github/workflows/container.yml",
-          "line": 28,
-          "text": "bash -n docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
+          "line": 30,
+          "text": "bash -n docker/run-tor.sh"
         }
       ],
       "how": "Scans workflow command text for type checkers and build commands in command position.",
@@ -702,7 +702,7 @@
         {
           "file": ".github/workflows/container.yml",
           "line": 27,
-          "text": "shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
+          "text": "shellcheck docker/run-tor.sh"
         },
         {
           "file": ".github/workflows/security.yml",
@@ -1239,7 +1239,7 @@
       "why": "Pattern linters and syntax checkers do not answer semantic questions about shell or workflow YAML, and no single workflow scanner covers the known weakness classes (Fares, Gamage, Baudry, arXiv:2601.14455)."
     }
   ],
-  "generated": "2026-12-22T00:44:49+00:00",
+  "generated": "2026-12-22T00:53:58+00:00",
   "grade": {
     "advisory": {
       "fail": 2,

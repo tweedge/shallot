@@ -18,19 +18,21 @@ case "${1:-}" in
   rm)
     shift
     shift || true
-    for c in "$@"; do : >"$state/removed-$c"; done
+    for c in "$@"; do
+      echo "rm $c" >>"$state/rm-calls"
+    done
     exit 0
     ;;
   volume)
     case "${2:-}" in
       create) : >"$state/volume-created"; exit 0 ;;
-      rm) : >"$state/volume-removed"; exit 0 ;;
+      rm) echo "volume rm" >>"$state/volume-rm-calls"; exit 0 ;;
     esac
     ;;
   network)
     case "${2:-}" in
       create) : >"$state/network-created"; exit 0 ;;
-      rm) : >"$state/network-removed"; exit 0 ;;
+      rm) echo "network rm" >>"$state/network-rm-calls"; exit 0 ;;
     esac
     ;;
   run)
@@ -175,10 +177,11 @@ run_integration_script() {
   [[ "$output" == *"PASS: onion service served the test/hello-world page through a separate Tor SOCKS client"* ]]
   [[ "$output" == *"PASS: container exited 0 after SIGTERM"* ]]
   [[ "$output" == *"All integration test steps passed."* ]]
-  [ -f "$state/removed-shallot-it" ]
-  [ -f "$state/removed-shallot-client" ]
-  [ -f "$state/volume-removed" ]
-  [ -f "$state/network-removed" ]
+  # Both the stale-resource precleanup and the EXIT trap removed resources.
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+  [ "$(grep -c '^rm shallot-client$' "$state/rm-calls")" -ge 2 ]
+  [ "$(wc -l <"$state/volume-rm-calls")" -ge 2 ]
+  [ "$(wc -l <"$state/network-rm-calls")" -ge 2 ]
 }
 
 @test "direct static-web-server probe failure dumps diagnostics" {
@@ -192,7 +195,7 @@ run_integration_script() {
   [[ "$output" == *"diagnostics: service container logs"* ]]
   [[ "$output" == *"Bootstrapped 100% (done): Done"* ]]
   [[ "$output" == *"diagnostics: client container logs"* ]]
-  [ -f "$state/removed-shallot-it" ]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
 }
 
 @test "torrc verification failure is reported with tor output" {
@@ -201,7 +204,7 @@ run_integration_script() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"Unknown option: nope"* ]]
   [[ "$output" == *"FAIL: default torrc failed tor --verify-config"* ]]
-  [ -f "$state/removed-shallot-it" ]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
 }
 
 @test "missing tor bootstrap proof fails explicitly" {
@@ -210,5 +213,5 @@ run_integration_script() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"Bootstrapped 100%"* ]]
   [[ "$output" == *"FAIL: Tor logs do not contain 'Bootstrapped 100%"* ]]
-  [ -f "$state/removed-shallot-it" ]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
 }
