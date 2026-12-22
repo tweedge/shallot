@@ -20,7 +20,7 @@
         "protection": null,
         "rulesets": [
           {
-            "bypass_actors": [],
+            "bypass_actors": null,
             "conditions": {
               "ref_name": {
                 "exclude": [],
@@ -148,7 +148,7 @@
         "protection": null,
         "rulesets": [
           {
-            "bypass_actors": [],
+            "bypass_actors": null,
             "conditions": {
               "ref_name": {
                 "exclude": [],
@@ -463,6 +463,11 @@
           "file": ".github/workflows/ci.yml",
           "line": 44,
           "text": "run: cargo test --locked --all-targets"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "line": 52,
+          "text": "run: bats tests/integration_script.bats"
         }
       ],
       "how": "Scans workflow command text for test runners in command position.",
@@ -475,7 +480,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Test runner runs on pull requests (rust: cargo test).",
+      "summary": "Test runner runs on pull requests (rust: cargo test, shell: bats).",
       "tier": "required",
       "title": "Tests run in CI",
       "why": "Tests are the primary regression control, and passing tests are necessary but not sufficient: the overwhelming majority of plausible generate-and-validate repair patches are not correct (Qi et al., ISSTA 2015, DOI 10.1145/2771783.2771791), and it is the number of assertions that correlates with suite effectiveness (Zhang & Mesbah, ESEC/FSE 2015, DOI 10.1145/2786805.2786858)."
@@ -496,6 +501,11 @@
           "file": ".github/workflows/ci.yml",
           "line": 38,
           "text": "run: cargo clippy --locked --all-targets -- -D warnings"
+        },
+        {
+          "file": ".github/workflows/container.yml",
+          "line": 27,
+          "text": "shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
         }
       ],
       "how": "Scans workflow command text for linters in command position.",
@@ -508,7 +518,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Linter runs on pull requests (rust: cargo clippy).",
+      "summary": "Linter runs on pull requests (rust: cargo clippy, shell: shellcheck).",
       "tier": "required",
       "title": "A linter runs in CI",
       "why": "Static bug detectors are mostly complementary and each misses the large majority of bugs (Habib & Pradel, ASE 2018, DOI 10.1145/3238147.3238213); 50.8% of suppressions do not affect any warning, so suppressions need their own policy (Hu et al., FSE 2025, DOI 10.1145/3715729)."
@@ -534,6 +544,11 @@
           "file": ".github/workflows/ci.yml",
           "line": 41,
           "text": "run: cargo build --locked --all-targets"
+        },
+        {
+          "file": ".github/workflows/container.yml",
+          "line": 28,
+          "text": "bash -n docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
         }
       ],
       "how": "Scans workflow command text for type checkers and build commands in command position.",
@@ -546,7 +561,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Type check or build runs on pull requests (rust: cargo clippy).",
+      "summary": "Type check or build runs on pull requests (rust: cargo clippy, shell: bash -n).",
       "tier": "required",
       "title": "A type check or build runs in CI",
       "why": "Type checking catches a minority of real bugs - Flow and TypeScript each detect about 15% of public bugs when annotations are added (Gao, Bird & Barr, ICSE 2017, DOI 10.1109/icse.2017.75) - but only when blocking: 78.3% of commits are made despite type errors (Di Grazia & Pradel, FSE 2022, DOI 10.1145/3540250.3549114)."
@@ -588,7 +603,7 @@
       "evidence": [
         {
           "file": ".github/workflows/ci.yml",
-          "line": 67,
+          "line": 75,
           "text": "run: cargo deny check"
         }
       ],
@@ -683,6 +698,16 @@
           "file": ".github/workflows/security.yml",
           "line": 104,
           "text": "semgrep scan --config p/rust --error"
+        },
+        {
+          "file": ".github/workflows/container.yml",
+          "line": 27,
+          "text": "shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh"
+        },
+        {
+          "file": ".github/workflows/security.yml",
+          "line": 104,
+          "text": "semgrep scan --config p/rust --error"
         }
       ],
       "how": "Scans workflow command text and action references for SAST engines.",
@@ -700,7 +725,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Static security analyser runs on pull requests (rust: semgrep).",
+      "summary": "Static security analyser runs on pull requests (rust: semgrep, shell: shellcheck).",
       "tier": "required",
       "title": "Static security analysis runs in CI",
       "why": "SAST is high-precision and low-recall: a single Python tool detects no more than 40% of real-world vulnerabilities, and aggregating tools reaches only 66.7% (Liu et al., ICSE 2026, DOI 10.1145/3744916.3773110). Agent-generated patches introduced 135 manually confirmed vulnerabilities against 12 in developer-written patches in one large study (Sajadi et al., TOSEM 2026, DOI 10.1145/3861341)."
@@ -715,11 +740,17 @@
         "Basak et al., ESEM 2023, DOI 10.1109/esem56168.2023.10304853"
       ],
       "details": {
-        "push_protection": "enabled",
-        "secret_scanning": "enabled"
+        "push_protection": null,
+        "secret_scanning": null
       },
       "enforced": "Platform secret scanning (ideally with push protection) is enabled, or a secret scanner runs in CI.",
-      "evidence": [],
+      "evidence": [
+        {
+          "file": ".github/workflows/security.yml",
+          "line": 84,
+          "text": "- uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0"
+        }
+      ],
       "how": "Online: reads the repository's security_and_analysis settings. Static fallback: looks for a secret scanner in CI.",
       "id": "secret-scanning",
       "remediation": {
@@ -734,7 +765,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Platform secret scanning is enabled (push protection enabled).",
+      "summary": "A secret scanner runs in CI (gitleaks).",
       "tier": "required",
       "title": "Secret scanning is enabled",
       "why": "Thousands of new secrets are leaked every day across more than 100,000 repositories (Meli et al., NDSS 2019, DOI 10.14722/ndss.2019.23418), and precision and recall differ widely between tools, so platform scanning and a repository scanner should both run (Basak et al., ESEM 2023, DOI 10.1109/esem56168.2023.10304853)."
@@ -753,13 +784,18 @@
       "evidence": [
         {
           "file": ".github/workflows/ci.yml",
-          "line": 64,
+          "line": 72,
           "text": "run: cargo audit --deny warnings"
         },
         {
           "file": ".github/workflows/ci.yml",
-          "line": 67,
+          "line": 75,
           "text": "run: cargo deny check"
+        },
+        {
+          "file": ".github/workflows/security.yml",
+          "line": 71,
+          "text": "- uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1"
         }
       ],
       "how": "Scans workflow command text and action references for vulnerability scanners.",
@@ -777,7 +813,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "Dependency vulnerability scanner runs on pull requests (rust: cargo audit).",
+      "summary": "Dependency vulnerability scanner runs on pull requests (rust: cargo audit, shell: dependency-review).",
       "tier": "required",
       "title": "Dependency vulnerabilities are scanned in CI",
       "why": "81.5% of projects keep outdated dependencies and 69% of developers are unaware of their vulnerable ones (Kula et al., EMSE 2018) - advisory-only models fail, so scanning has to be a gate."
@@ -803,7 +839,7 @@
         "verify": "goodbar audit ."
       },
       "status": "pass",
-      "summary": "2 shell script(s) checked; downloaded artifacts are verified.",
+      "summary": "3 shell script(s) checked; downloaded artifacts are verified.",
       "tier": "required",
       "title": "Downloaded artifacts are verified before they are executed",
       "why": "An installer that downloads and executes a release artifact without verifying it is an arbitrary-code-execution path; compromised artifacts are one of the vectors in the open-source supply-chain attack taxonomy (Ladisa et al., IEEE S&P 2023, DOI 10.1109/sp46215.2023.10179304)."
@@ -1071,11 +1107,10 @@
     "ci": [
       "github-actions"
     ],
-    "incidental_languages": [
-      "shell"
-    ],
+    "incidental_languages": [],
     "languages": [
-      "rust"
+      "rust",
+      "shell"
     ],
     "package_managers": [
       "cargo"
@@ -1168,9 +1203,43 @@
       "title": "Comment / documentation drift detector",
       "what": "Flags comments and doc blocks whose normative claims no longer match the code they describe.",
       "why": "Code-comment inconsistencies are empirically common: 1.3 billion AST-level changes across 1,500 systems show which code changes leave comments stale (Wen et al., ICPC 2019, DOI 10.1109/ICPC.2019.00019)."
+    },
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "No mutation tool for Shell or Dockerfile.",
+      "id": "shell-mutation",
+      "install": "(does not exist)",
+      "invoke": "(does not exist)",
+      "kind": "mutation",
+      "languages": [
+        "shell"
+      ],
+      "title": "Mutation testing for shell",
+      "what": "Mutation testing over shell constructs (flag removal, &&/||, quoting, path changes) with a bats runner.",
+      "why": "Mutation testing in continuous integration is feasible but tool immaturity blocks adoption outside a few ecosystems (Örgård et al., ICSTW 2023, DOI 10.1109/icstw58534.2023.00063)."
+    },
+    {
+      "config": [],
+      "docs": null,
+      "gap": true,
+      "gap_note": "Open research problem; see research/gaps.md.",
+      "id": "shell-sast",
+      "install": "(does not exist)",
+      "invoke": "(does not exist)",
+      "kind": "sast",
+      "languages": [
+        "shell",
+        "github-actions",
+        "gitlab-ci"
+      ],
+      "title": "Semantic shell / CI-YAML analysis",
+      "what": "Dataflow analysis over shell (variable expansion, command substitution, error propagation, set -e semantics) and workflow YAML (trigger x permission x secret x cache interaction).",
+      "why": "Pattern linters and syntax checkers do not answer semantic questions about shell or workflow YAML, and no single workflow scanner covers the known weakness classes (Fares, Gamage, Baudry, arXiv:2601.14455)."
     }
   ],
-  "generated": "2026-12-21T23:59:14+00:00",
+  "generated": "2026-12-22T00:44:49+00:00",
   "grade": {
     "advisory": {
       "fail": 2,

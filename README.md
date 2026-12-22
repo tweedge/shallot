@@ -20,7 +20,8 @@ Shallot combines the C Tor daemon, [static-web-server](https://github.com/static
   - `http.rs`: minimal HTTP health client for static-web-server.
   - `health.rs`: orchestration health server (`/health` and `/livez`).
   - `supervisor.rs`: child process lifecycle, health state machine, signals.
-- `tests/`: integration tests using local fake Tor control and web servers; no Tor or static-web-server installation is required; `image_config.rs` checks the torrc and Dockerfile contract.
+- `tests/`: integration tests using local fake Tor control and web servers; no Tor or static-web-server installation is required; `image_config.rs` checks the torrc, Dockerfile, and container workflow contract; `integration_script.bats` tests the container integration script itself with fake `docker` and `curl` binaries.
+- `scripts/integration-test.sh`: end-to-end standalone container integration test invoked by CI on every pull request.
 - `torrc/torrc`: default secure torrc copied to `/etc/tor/torrc` in the image.
 - `docker/`: small privilege-dropping wrappers for Tor and static-web-server plus the placeholder index page.
 - `Dockerfile`: multi-stage image containing Debian Tor, checksum-verified static-web-server, and the supervisor.
@@ -188,6 +189,33 @@ Every setting comes from the environment. Empty values are treated as unset.
 - `ONION_HOSTNAME` (default unset): expected onion hostname. When unset, hostname verification is disabled.
 - `ONION_HOSTNAME_FILE` (default `/var/lib/tor/onion/hostname`): file containing Tor's generated onion hostname.
 
+## Integration testing
+
+`.github/workflows/container.yml` builds the image and runs `scripts/integration-test.sh` on every pull request and on pushes to `main`. Each step prints a `PASS:` line and the script fails with diagnostics if any check fails. The test proves:
+
+- The default torrc validates with `tor --verify-config`.
+- The container starts and the supervisor `/health` endpoint returns `200`, which covers Tor bootstrap `100`, Tor network liveness `up`, and static-web-server `/health` returning `200`.
+- static-web-server itself serves the mounted test page (`test/hello-world` content) on loopback `127.0.0.1:8080`, verified by a pinned `curlimages/curl` probe container sharing the service container's network namespace. This checks the web server directly without adding curl to the runtime image.
+- Tor is up: the control auth cookie exists, the onion hostname is a valid 56-character v3 `.onion` address, Tor logs contain `Bootstrapped 100%`, and the supervisor logs health checks passing.
+- A separate Tor SOCKS client fetches the same test/hello-world page through the onion service end to end.
+- The supervisor `/health` endpoint remains `200` after the onion fetch, and the container exits `0` on `SIGTERM`.
+
+On failure the script dumps container state, service and client container logs, and the last health, direct web probe, and onion fetch results before removing its temporary containers, volume, network, and work directory.
+
+Run it locally with Docker and curl installed (no Tor or static-web-server installation is needed on the host):
+
+```bash
+docker build --tag shallot:test .
+scripts/integration-test.sh shallot:test
+```
+
+The shell tests for the script's happy path and failure diagnostics use fake `docker` and `curl` binaries and run in CI:
+
+```bash
+bats tests/integration_script.bats
+shellcheck docker/run-tor.sh docker/run-web.sh scripts/integration-test.sh
+```
+
 ## Development
 
 ```bash
@@ -195,6 +223,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked --all-targets
 cargo test --locked --all-targets
+bats tests/integration_script.bats
 goodbar audit . --online
 cargo audit --deny warnings
 cargo deny check

@@ -43,6 +43,14 @@ jobs:
       - name: Test
         run: cargo test --locked --all-targets
 
+      - name: Install bats
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bats
+
+      - name: Shell tests
+        run: bats tests/integration_script.bats
+
   supply-chain:
     name: dependency advisories and policy
     runs-on: ubuntu-latest

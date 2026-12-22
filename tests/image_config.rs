@@ -2,6 +2,9 @@
 
 const TORRC: &str = include_str!("../torrc/torrc");
 const DOCKERFILE: &str = include_str!("../Dockerfile");
+const CONTAINER_WORKFLOW: &str = include_str!("../.github/workflows/container.yml");
+const CI_WORKFLOW: &str = include_str!("../.github/workflows/ci.yml");
+const INTEGRATION_SCRIPT: &str = include_str!("../scripts/integration-test.sh");
 
 fn torrc_entries() -> Vec<(&'static str, &'static str)> {
     TORRC
@@ -104,6 +107,33 @@ fn dockerfile_only_exposes_private_health_port() {
             "unexpected protocol: {port}"
         );
     }
+}
+
+#[test]
+fn container_workflow_runs_every_pr_and_invokes_labeled_proofs() {
+    assert!(CONTAINER_WORKFLOW.contains("  pull_request:"));
+    assert!(CONTAINER_WORKFLOW.contains("permissions:\n  contents: read"));
+    assert!(CONTAINER_WORKFLOW.contains("cancel-in-progress: true"));
+    assert!(CONTAINER_WORKFLOW.contains("scripts/integration-test.sh"));
+    assert!(CONTAINER_WORKFLOW.contains("shellcheck"));
+    assert!(CI_WORKFLOW.contains("bats tests/integration_script.bats"));
+
+    for proof in [
+        "--verify-config",
+        "static-web-server directly serves",
+        "Bootstrapped 100%",
+        "onion service served",
+        "SIGTERM",
+    ] {
+        assert!(
+            INTEGRATION_SCRIPT.contains(proof),
+            "integration script missing proof: {proof}"
+        );
+    }
+    assert!(
+        INTEGRATION_SCRIPT.contains("curlimages/curl:8.24.0@sha256:"),
+        "direct probe image must be digest-pinned"
+    );
 }
 
 #[test]
