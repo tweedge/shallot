@@ -41,6 +41,11 @@ RUN set -eux; \
 # Runtime image: Debian Tor, static-web-server, and the shallot supervisor.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
+LABEL org.opencontainers.image.title="shallot" \
+      org.opencontainers.image.description="Static site container served as a Tor onion service" \
+      org.opencontainers.image.source="https://github.com/tweedge/shallot" \
+      org.opencontainers.image.licenses="MIT"
+
 ENV TOR_BIN=/usr/local/bin/run-tor \
     WEB_BIN=/usr/local/bin/run-web
 

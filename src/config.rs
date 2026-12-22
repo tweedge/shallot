@@ -5,7 +5,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Default Tor control cookie path written by Tor when using CookieAuthentication.
+/// Default Tor control cookie path written by Tor when CookieAuthentication is
+/// enabled. The supervisor uses it only for SAFECOOKIE authentication.
 pub const DEFAULT_TOR_CONTROL_COOKIE_FILE: &str = "/var/lib/tor/control_auth_cookie";
 /// Default expected onion hostname file written by Tor when serving a hidden service.
 pub const DEFAULT_ONION_HOSTNAME_FILE: &str = "/var/lib/tor/onion/hostname";

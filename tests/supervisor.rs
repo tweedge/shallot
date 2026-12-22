@@ -1,5 +1,7 @@
 //! Integration tests for the supervisor using only local fake services.
 
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use shallot::http::get_status;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -39,8 +41,16 @@ impl Drop for TempDir {
     }
 }
 
-/// A fake Tor control port that speaks enough of the protocol for the
-/// supervisor to authenticate and query status.
+/// Constant and cookie used by the fake Tor control server and the test
+/// supervisor. The supervisor reads this file through TOR_CONTROL_COOKIE_FILE.
+const FAKE_TOR_COOKIE: [u8; 32] = [0x11; 32];
+const SAFECOOKIE_SERVER_HASH_CONSTANT: &[u8] =
+    b"Tor safe cookie authentication server-to-controller hash";
+const SAFECOOKIE_CLIENT_HASH_CONSTANT: &[u8] =
+    b"Tor safe cookie authentication controller-to-server hash";
+
+/// A fake Tor control port that speaks the SAFECOOKIE authentication flow and
+/// enough of the protocol for the supervisor to query status.
 struct FakeTor {
     port: u16,
     bootstrap: Arc<AtomicU8>,
@@ -48,7 +58,7 @@ struct FakeTor {
 }
 
 impl FakeTor {
-    fn start(port: u16, bootstrap: u8, liveness_up: bool) -> Self {
+    fn start(port: u16, cookie_file: PathBuf, bootstrap: u8, liveness_up: bool) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind fake tor");
         let port = listener.local_addr().unwrap().port();
         let bootstrap = Arc::new(AtomicU8::new(bootstrap));
@@ -60,7 +70,10 @@ impl FakeTor {
                 let Ok(stream) = incoming else { break };
                 let bootstrap = Arc::clone(&bootstrap_thread);
                 let liveness_up = Arc::clone(&liveness_thread);
-                thread::spawn(move || handle_fake_tor(stream, &bootstrap, &liveness_up));
+                let cookie_file = cookie_file.clone();
+                thread::spawn(move || {
+                    handle_fake_tor(stream, &cookie_file, &bootstrap, &liveness_up)
+                });
             }
         });
         Self {
@@ -71,13 +84,47 @@ impl FakeTor {
     }
 }
 
-fn handle_fake_tor(stream: TcpStream, bootstrap: &AtomicU8, liveness_up: &AtomicBool) {
+fn hex_decode_32(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out[index] = (hi * 16 + lo) as u8;
+    }
+    Some(out)
+}
+
+fn safe_cookie_hmac(constant: &[u8], client_nonce: &[u8; 32], server_nonce: &[u8; 32]) -> [u8; 32] {
+    let mut mac = Hmac::<Sha256>::new_from_slice(constant).expect("HMAC key");
+    mac.update(&FAKE_TOR_COOKIE);
+    mac.update(client_nonce);
+    mac.update(server_nonce);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&mac.finalize().into_bytes());
+    out
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn handle_fake_tor(
+    stream: TcpStream,
+    cookie_file: &Path,
+    bootstrap: &AtomicU8,
+    liveness_up: &AtomicBool,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
+    let mut authenticated = false;
+    let mut challenge_nonce: Option<[u8; 32]> = None;
     loop {
         line.clear();
         match reader.read_line(&mut line) {
@@ -85,8 +132,53 @@ fn handle_fake_tor(stream: TcpStream, bootstrap: &AtomicU8, liveness_up: &Atomic
             Ok(_) => {}
         }
         let command = line.trim();
-        if command.starts_with("AUTHENTICATE ") {
-            let _ = writer.write_all(b"250 OK\r\n");
+        if command == "PROTOCOLINFO 1" {
+            let reply = format!(
+                "250-PROTOCOLINFO 1\r\n250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE=\"{}\"\r\n250-VERSION Tor=\"0.4.9.15\"\r\n250 OK\r\n",
+                cookie_file.display()
+            );
+            let _ = writer.write_all(reply.as_bytes());
+        } else if command.starts_with("AUTHCHALLENGE SAFECOOKIE ") {
+            let Some(client_nonce) = command
+                .strip_prefix("AUTHCHALLENGE SAFECOOKIE ")
+                .and_then(hex_decode_32)
+            else {
+                let _ = writer.write_all(b"512 Bad client nonce\r\n");
+                continue;
+            };
+            challenge_nonce = Some(client_nonce);
+            let server_nonce = [0x22u8; 32];
+            let server_hash = safe_cookie_hmac(
+                SAFECOOKIE_SERVER_HASH_CONSTANT,
+                &client_nonce,
+                &server_nonce,
+            );
+            let reply = format!(
+                "250 AUTHCHALLENGE SERVERHASH={} SERVERNONCE={}\r\n",
+                hex_encode(&server_hash).to_uppercase(),
+                hex_encode(&server_nonce).to_uppercase()
+            );
+            let _ = writer.write_all(reply.as_bytes());
+        } else if let Some(hash) = command.strip_prefix("AUTHENTICATE ") {
+            let Some(client_nonce) = challenge_nonce else {
+                let _ = writer.write_all(b"515 Authentication failed: no challenge\r\n");
+                continue;
+            };
+            let server_nonce = [0x22u8; 32];
+            let expected = hex_encode(&safe_cookie_hmac(
+                SAFECOOKIE_CLIENT_HASH_CONSTANT,
+                &client_nonce,
+                &server_nonce,
+            ));
+            if hash == expected {
+                authenticated = true;
+                let _ = writer.write_all(b"250 OK\r\n");
+            } else {
+                let _ = writer.write_all(b"515 Authentication failed\r\n");
+                break;
+            }
+        } else if !authenticated {
+            let _ = writer.write_all(b"514 Authentication required\r\n");
         } else if command == "GETINFO status/bootstrap-phase" {
             let reply = format!(
                 "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS={} TAG=done SUMMARY=\"Done\"\r\n250 OK\r\n",
@@ -190,7 +282,7 @@ impl RunningSupervisor {
         extra_env: &[(&str, String)],
     ) -> Self {
         let cookie_file = dir.join("control_auth_cookie");
-        fs::write(&cookie_file, [0x11u8; 32]).expect("write cookie");
+        fs::write(&cookie_file, FAKE_TOR_COOKIE).expect("write cookie");
         let mut health_port = free_port();
         let mut command = Command::new(BINARY);
         command
@@ -364,7 +456,12 @@ fn setup_fakes(
     tor_liveness: bool,
     web_healthy: bool,
 ) -> (FakeTor, u16, u16, PathBuf, PathBuf) {
-    let tor = FakeTor::start(0, tor_bootstrap, tor_liveness);
+    let tor = FakeTor::start(
+        0,
+        dir.join("control_auth_cookie"),
+        tor_bootstrap,
+        tor_liveness,
+    );
     let web = FakeWeb::start(0, web_healthy);
     let tor_pid = dir.join("tor.pid");
     let web_pid = dir.join("web.pid");

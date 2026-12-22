@@ -8,7 +8,7 @@ setup() {
   state="$BATS_TEST_TMPDIR/state"
   mkdir -p "$fakebin" "$state"
   export FAKE_STATE="$state"
-  unset FAKE_VERIFY_FAIL FAKE_DIRECT_STATUS FAKE_EXIT_CODE FAKE_TOR_BOOTSTRAPPED FAKE_HEALTH_FAIL FAKE_ONION_FAIL
+  unset FAKE_VERIFY_FAIL FAKE_DIRECT_STATUS FAKE_EXIT_CODE FAKE_TOR_BOOTSTRAPPED FAKE_HEALTH_FAIL FAKE_ONION_FAIL FAKE_MISSING_HEADER FAKE_KEY_READABLE
 
   cat >"$fakebin/docker" <<'DOCKER'
 #!/usr/bin/env bash
@@ -46,6 +46,14 @@ case "${1:-}" in
       exit 0
     fi
     if [[ "$args" == *curlimages/curl* ]]; then
+      if [[ "$args" == *" -I "* ]]; then
+        printf 'HTTP/1.1 200 OK\r\n'
+        if [[ "${FAKE_MISSING_HEADER:-}" != "1" ]]; then
+          printf 'x-frame-options: DENY\r\nx-content-type-options: nosniff\r\ncontent-security-policy: frame-ancestors '\''self'\''\r\n'
+        fi
+        printf 'content-type: text/html; charset=utf-8\r\n'
+        exit 0
+      fi
       status="${FAKE_DIRECT_STATUS:-200}"
       if [[ "$status" == "200" ]]; then
         printf '<!doctype html><p>shallot integration page</p><p>hello-world</p>\n200'
@@ -56,6 +64,7 @@ case "${1:-}" in
     fi
     if [[ "$args" == *"name shallot-it "* ]]; then
       : >"$state/service-running"
+      printf '%s\n' "$args" >>"$state/run-args"
       echo "service-id"
       exit 0
     fi
@@ -104,8 +113,18 @@ case "${1:-}" in
       echo "unexpected exec container: $container" >&2
       exit 1
     fi
+    if [[ "${1:-}" == "sh" && "${2:-}" == "-c" && "${3:-}" == *"stat -c"* ]]; then
+      printf '%s\n' '700 debian-tor debian-tor' '700 debian-tor debian-tor' '600 debian-tor debian-tor' '600 debian-tor debian-tor'
+      exit 0
+    fi
     if [[ "${1:-}" == "sh" && "${2:-}" == "-c" && "${3:-}" == *control_auth_cookie* ]]; then
       exit 0
+    fi
+    if [[ "${1:-}" == "sh" && "${2:-}" == "-c" && "${3:-}" == *"setpriv --reuid=www-data"* ]]; then
+      if [[ "${FAKE_KEY_READABLE:-}" == "1" ]]; then
+        exit 0
+      fi
+      exit 1
     fi
     if [[ "${1:-}" == "sh" && "${2:-}" == "-c" && "${3:-}" == *hostname* ]]; then
       echo "g77s6noacku6l53myxdtctyw5eeb6h6spnxw25lvhj37hfwrgndh7pyd.onion"
@@ -172,7 +191,9 @@ run_integration_script() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"PASS: default torrc validated with tor --verify-config"* ]]
   [[ "$output" == *"PASS: supervisor /health returned 200"* ]]
-  [[ "$output" == *"PASS: static-web-server served the test/hello-world page directly on loopback"* ]]
+  [[ "$output" == *"PASS: service container healthy with read-only rootfs, dropped capabilities, and no-new-privileges"* ]]
+  [[ "$output" == *"PASS: static-web-server served the test/hello-world page directly on loopback with security headers"* ]]
+  [[ "$output" == *"PASS: Tor data directory, onion keys, and auth cookie are owned by debian-tor with 0700/0600 modes and unreadable by www-data"* ]]
   [[ "$output" == *"PASS: Tor bootstrapped 100% and reported a valid v3 onion hostname"* ]]
   [[ "$output" == *"PASS: onion service served the test/hello-world page through a separate Tor SOCKS client"* ]]
   [[ "$output" == *"PASS: container exited 0 after SIGTERM"* ]]
@@ -182,6 +203,27 @@ run_integration_script() {
   [ "$(grep -c '^rm shallot-client$' "$state/rm-calls")" -ge 2 ]
   [ "$(wc -l <"$state/volume-rm-calls")" -ge 2 ]
   [ "$(wc -l <"$state/network-rm-calls")" -ge 2 ]
+  run_args="$(cat "$state/run-args")"
+  [[ "$run_args" == *"--read-only"* ]]
+  [[ "$run_args" == *"--security-opt no-new-privileges:true"* ]]
+  [[ "$run_args" == *"--cap-drop=ALL"* ]]
+  for cap in CHOWN DAC_READ_SEARCH FOWNER KILL SETGID SETUID; do
+    [[ "$run_args" == *"--cap-add=$cap"* ]]
+  done
+}
+
+@test "missing security headers fail the direct web proof" {
+  export FAKE_MISSING_HEADER=1
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: static-web-server response missing security header: x-frame-options: DENY"* ]]
+}
+
+@test "readable onion secret key fails the permission proof" {
+  export FAKE_KEY_READABLE=1
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: www-data can read the onion service secret key"* ]]
 }
 
 @test "direct static-web-server probe failure dumps diagnostics" {
