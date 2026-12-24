@@ -1,9 +1,9 @@
 //! Process supervision, health polling, and shutdown handling.
 
-use crate::config::Config;
+use crate::config::{Config, LogLevel};
 use crate::health::{HealthServer, HealthState};
 use crate::http;
-use crate::tor::TorChecker;
+use crate::tor::{TorChecker, TorStatus};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::io;
 use std::process::{Child, Command, Stdio};
@@ -14,6 +14,185 @@ use std::time::{Duration, Instant};
 
 const POLL_SLICE: Duration = Duration::from_millis(100);
 const WEB_HEALTH_PATH: &str = "/health";
+
+struct Logger {
+    level: LogLevel,
+    sink: Box<dyn Fn(&str)>,
+}
+
+impl Logger {
+    fn new(level: LogLevel) -> Self {
+        Self::with_sink(level, Box::new(|line| eprintln!("{line}")))
+    }
+
+    fn with_sink(level: LogLevel, sink: Box<dyn Fn(&str)>) -> Self {
+        Self { level, sink }
+    }
+
+    fn log(&self, level: LogLevel, message: impl AsRef<str>) {
+        if self.level.allows(level) {
+            (self.sink)(&format!("shallot: {}", message.as_ref()));
+        }
+    }
+
+    fn error(&self, message: impl AsRef<str>) {
+        self.log(LogLevel::Error, message);
+    }
+
+    fn warn(&self, message: impl AsRef<str>) {
+        self.log(LogLevel::Warn, message);
+    }
+
+    fn info(&self, message: impl AsRef<str>) {
+        self.log(LogLevel::Info, message);
+    }
+
+    fn debug(&self, message: impl AsRef<str>) {
+        self.log(LogLevel::Debug, message);
+    }
+}
+
+fn liveness(tor: &TorStatus) -> &'static str {
+    if tor.network_liveness_up {
+        "up"
+    } else {
+        "down"
+    }
+}
+
+fn healthy_summary(tor: &TorStatus) -> String {
+    format!(
+        "health ok tor_bootstrap={}% network_liveness={} web=200",
+        tor.bootstrap_progress,
+        liveness(tor)
+    )
+}
+
+/// Snapshot of one health check attempt.
+#[derive(Debug, Clone)]
+enum HealthReport {
+    Healthy { tor: TorStatus },
+    TorError { error: String },
+    TorUnhealthy { tor: TorStatus },
+    WebError { tor: TorStatus, error: String },
+    WebUnhealthy { tor: TorStatus, status: u16 },
+}
+
+impl HealthReport {
+    fn healthy(tor: TorStatus) -> Self {
+        Self::Healthy { tor }
+    }
+
+    fn tor_status(&self) -> Option<&TorStatus> {
+        match self {
+            Self::Healthy { tor }
+            | Self::TorUnhealthy { tor }
+            | Self::WebError { tor, .. }
+            | Self::WebUnhealthy { tor, .. } => Some(tor),
+            Self::TorError { .. } => None,
+        }
+    }
+
+    fn failure_reason(&self) -> Option<String> {
+        match self {
+            Self::Healthy { .. } => None,
+            Self::TorError { error } => Some(error.clone()),
+            Self::TorUnhealthy { tor } => Some(format!(
+                "tor not ready: bootstrap={}% network_liveness={}",
+                tor.bootstrap_progress,
+                liveness(tor)
+            )),
+            Self::WebError { error, .. } => Some(format!("web health check failed: {error}")),
+            Self::WebUnhealthy { status, .. } => Some(format!(
+                "web health check returned HTTP {status} at {WEB_HEALTH_PATH}"
+            )),
+        }
+    }
+
+    fn healthy_summary(&self) -> Option<String> {
+        match self {
+            Self::Healthy { tor } => Some(healthy_summary(tor)),
+            _ => None,
+        }
+    }
+
+    fn failure_key(&self) -> Option<String> {
+        match self {
+            Self::Healthy { .. } => None,
+            Self::TorError { error } => Some(format!("tor error: {error}")),
+            Self::TorUnhealthy { .. } => Some("tor not ready".to_string()),
+            Self::WebError { error, .. } => Some(format!("web error: {error}")),
+            Self::WebUnhealthy { status, .. } => Some(format!("web status {status}")),
+        }
+    }
+}
+
+/// Tracks log transitions so bootstrap and health state changes are emitted
+/// once while periodic summaries keep operators informed.
+struct HealthLogger {
+    last_tor: Option<(u8, bool)>,
+    last_healthy: Option<bool>,
+    last_summary: Instant,
+    last_failure_key: Option<String>,
+}
+
+impl HealthLogger {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_tor: None,
+            last_healthy: None,
+            last_summary: now,
+            last_failure_key: None,
+        }
+    }
+
+    fn observe(
+        &mut self,
+        report: &HealthReport,
+        now: Instant,
+        log: &Logger,
+        health_log_interval: Duration,
+    ) {
+        if let Some(tor) = report.tor_status() {
+            let tor_state = (tor.bootstrap_progress, tor.network_liveness_up);
+            if self.last_tor != Some(tor_state) {
+                if tor.bootstrap_progress == 100 && tor.network_liveness_up {
+                    log.info("tor bootstrapped 100% (network_liveness=up)");
+                } else {
+                    log.debug(format!(
+                        "tor bootstrap progress {}% (network_liveness={})",
+                        tor.bootstrap_progress,
+                        liveness(tor)
+                    ));
+                }
+                self.last_tor = Some(tor_state);
+            }
+        }
+
+        let summary_due = health_log_interval > Duration::ZERO
+            && now.saturating_duration_since(self.last_summary) >= health_log_interval;
+        if let Some(summary) = report.healthy_summary() {
+            if self.last_healthy != Some(true) || summary_due {
+                log.info(summary);
+                self.last_summary = now;
+            }
+            self.last_healthy = Some(true);
+            self.last_failure_key = None;
+        } else if let Some(reason) = report.failure_reason() {
+            let key = report.failure_key().unwrap_or_default();
+            let changed = self.last_failure_key.as_deref() != Some(key.as_str());
+            let was_healthy = self.last_healthy == Some(true);
+            if (was_healthy && changed) || summary_due {
+                log.warn(format!("health check failed: {reason}"));
+            }
+            if summary_due {
+                self.last_summary = now;
+            }
+            self.last_healthy = Some(false);
+            self.last_failure_key = Some(key);
+        }
+    }
+}
 
 /// Exit code used for clean shutdown (including SIGTERM/SIGINT).
 pub const EXIT_OK: u8 = 0;
@@ -171,49 +350,51 @@ fn build_web_args(cfg: &Config) -> Vec<String> {
         "--directory-listing=false".to_string(),
         "--ignore-hidden-files=true".to_string(),
         "--disable-symlinks=true".to_string(),
+        "--log-level".to_string(),
+        cfg.log_level.as_str().to_string(),
     ]
 }
 
-/// Check Tor control and web server health. Returns `Ok(())` when both are
-/// healthy, otherwise a reason describing the first failure.
-fn check_health(cfg: &Config, tor: &TorChecker) -> Result<(), String> {
-    let tor_status = tor.check()?;
+/// Check Tor control and web server health, preserving the Tor snapshot for
+/// health logging even when the web server or Tor liveness is unhealthy.
+fn check_health(cfg: &Config, tor: &TorChecker) -> HealthReport {
+    let tor_status = match tor.check() {
+        Ok(status) => status,
+        Err(error) => return HealthReport::TorError { error },
+    };
     if !tor_status.is_healthy() {
-        return Err(format!(
-            "tor not ready: bootstrap={}% network_liveness={}",
-            tor_status.bootstrap_progress,
-            if tor_status.network_liveness_up {
-                "up"
-            } else {
-                "down"
-            }
-        ));
+        return HealthReport::TorUnhealthy { tor: tor_status };
     }
 
-    let status = http::get_status(
+    match http::get_status(
         &cfg.web_host,
         cfg.web_port,
         WEB_HEALTH_PATH,
         Duration::from_secs(2),
-    )
-    .map_err(|err| format!("web health check failed: {err}"))?;
-    if !http::is_ok_status(status) {
-        return Err(format!(
-            "web health check returned HTTP {status} at {WEB_HEALTH_PATH}"
-        ));
+    ) {
+        Ok(status) if http::is_ok_status(status) => HealthReport::healthy(tor_status),
+        Ok(status) => HealthReport::WebUnhealthy {
+            tor: tor_status,
+            status,
+        },
+        Err(error) => HealthReport::WebError {
+            tor: tor_status,
+            error: error.to_string(),
+        },
     }
-    Ok(())
 }
 
 /// Run the supervisor. Returns the process exit code.
 pub fn run(cfg: &Config) -> u8 {
+    let log = Logger::new(cfg.log_level);
+    log.info(format!("log level: {}", cfg.log_level.as_str()));
     let shutdown = Arc::new(AtomicBool::new(false));
     if let Err(err) = signal_hook::flag::register(SIGTERM, Arc::clone(&shutdown)) {
-        eprintln!("shallot: failed to register SIGTERM handler: {err}");
+        log.error(format!("failed to register SIGTERM handler: {err}"));
         return EXIT_SETUP;
     }
     if let Err(err) = signal_hook::flag::register(SIGINT, Arc::clone(&shutdown)) {
-        eprintln!("shallot: failed to register SIGINT handler: {err}");
+        log.error(format!("failed to register SIGINT handler: {err}"));
         return EXIT_SETUP;
     }
 
@@ -221,27 +402,27 @@ pub fn run(cfg: &Config) -> u8 {
     let server = match HealthServer::bind(&cfg.health_host, cfg.health_port, state.clone()) {
         Ok(server) => server,
         Err(err) => {
-            eprintln!(
-                "shallot: failed to bind health server {}:{}: {err}",
+            log.error(format!(
+                "failed to bind health server {}:{}: {err}",
                 cfg.health_host, cfg.health_port
-            );
+            ));
             return EXIT_SETUP;
         }
     };
-    eprintln!(
-        "shallot: health server listening on {}:{}",
+    log.info(format!(
+        "health server listening on {}:{}",
         cfg.health_host, cfg.health_port
-    );
+    ));
     let _health_thread = server.spawn();
 
     let mut children = Vec::new();
     match ManagedChild::spawn("tor", &cfg.tor_bin, &cfg.tor_args) {
         Ok(child) => {
-            eprintln!("shallot: started tor pid {}", child.pid);
+            log.info(format!("started tor pid {}", child.pid));
             children.push(child);
         }
         Err(err) => {
-            eprintln!("shallot: failed to start tor ({}): {err}", cfg.tor_bin);
+            log.error(format!("failed to start tor ({}): {err}", cfg.tor_bin));
             return EXIT_SETUP;
         }
     }
@@ -249,33 +430,34 @@ pub fn run(cfg: &Config) -> u8 {
     let web_args = build_web_args(cfg);
     match ManagedChild::spawn("web", &cfg.web_bin, &web_args) {
         Ok(child) => {
-            eprintln!("shallot: started web pid {}", child.pid);
+            log.info(format!("started web pid {}", child.pid));
             children.push(child);
         }
         Err(err) => {
-            eprintln!("shallot: failed to start web ({}): {err}", cfg.web_bin);
+            log.error(format!("failed to start web ({}): {err}", cfg.web_bin));
             terminate_children(&mut children, cfg.shutdown_timeout);
             return EXIT_SETUP;
         }
     }
 
     let tor = TorChecker::from_config(cfg);
-    let mut tracker = HealthTracker::new(Instant::now(), cfg.startup_grace, cfg.failure_threshold);
+    let started = Instant::now();
+    let mut tracker = HealthTracker::new(started, cfg.startup_grace, cfg.failure_threshold);
+    let mut health_logger = HealthLogger::new(started);
     let mut next_check = Instant::now();
-    let mut last_healthy = false;
 
     loop {
         if shutdown.load(Ordering::SeqCst) {
-            eprintln!("shallot: received shutdown signal, stopping children");
+            log.info("received shutdown signal, stopping children");
             state.set(false);
             terminate_children(&mut children, cfg.shutdown_timeout);
-            eprintln!("shallot: shutdown complete");
+            log.info("shutdown complete");
             return EXIT_OK;
         }
 
         for child in children.iter_mut() {
             if let Some(reason) = child.poll_exit() {
-                eprintln!("shallot: {reason}; stopping remaining children");
+                log.warn(format!("{reason}; stopping remaining children"));
                 state.set(false);
                 terminate_children(&mut children, cfg.shutdown_timeout);
                 return EXIT_UNHEALTHY;
@@ -284,27 +466,29 @@ pub fn run(cfg: &Config) -> u8 {
 
         let now = Instant::now();
         if now >= next_check {
-            match check_health(cfg, &tor) {
-                Ok(()) => {
+            let report = check_health(cfg, &tor);
+            if let Some(summary) = report.healthy_summary() {
+                log.debug(format!("health check: {summary}"));
+            } else if let Some(reason) = report.failure_reason() {
+                log.debug(format!("health check failed: {reason}"));
+            }
+            health_logger.observe(&report, now, &log, cfg.health_log_interval);
+            match report.failure_reason() {
+                None => {
                     let _ = tracker.record(true, now);
-                    if !last_healthy {
-                        eprintln!("shallot: health checks passing");
-                    }
-                    last_healthy = true;
                     state.set(true);
                 }
-                Err(reason) => {
+                Some(reason) => {
                     state.set(false);
-                    last_healthy = false;
                     if let TrackerOutcome::Unhealthy { fatal } = tracker.record(false, now) {
-                        eprintln!(
-                            "shallot: health check failed ({}/{} consecutive failures): {reason}",
-                            tracker.consecutive_failures(),
-                            cfg.failure_threshold
-                        );
                         if fatal {
-                            eprintln!(
-                                "shallot: health remained unhealthy past grace and failure threshold, exiting nonzero"
+                            log.error(format!(
+                                "health check failed ({}/{} consecutive failures): {reason}",
+                                tracker.consecutive_failures(),
+                                cfg.failure_threshold
+                            ));
+                            log.error(
+                                "health remained unhealthy past grace and failure threshold, exiting nonzero",
                             );
                             terminate_children(&mut children, cfg.shutdown_timeout);
                             return EXIT_UNHEALTHY;
@@ -326,13 +510,32 @@ pub fn run(cfg: &Config) -> u8 {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn test_config() -> Config {
         Config::from_lookup(|_| None).expect("default config")
     }
 
+    fn captured_logger(level: LogLevel) -> (Logger, Rc<RefCell<Vec<String>>>) {
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let sink_lines = Rc::clone(&lines);
+        let logger = Logger::with_sink(
+            level,
+            Box::new(move |line| sink_lines.borrow_mut().push(line.to_string())),
+        );
+        (logger, lines)
+    }
+
+    fn tor_status(progress: u8, liveness_up: bool) -> TorStatus {
+        TorStatus {
+            bootstrap_progress: progress,
+            network_liveness_up: liveness_up,
+        }
+    }
+
     #[test]
-    fn web_args_enforce_security_flags() {
+    fn web_args_enforce_security_flags_and_log_level() {
         let args = build_web_args(&test_config());
         for flag in [
             "--host",
@@ -346,6 +549,157 @@ mod tests {
         ] {
             assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
         }
+        let log_index = args
+            .iter()
+            .position(|arg| arg == "--log-level")
+            .expect("missing --log-level");
+        assert_eq!(args.get(log_index + 1).map(String::as_str), Some("info"));
+    }
+
+    #[test]
+    fn web_args_pass_configured_log_level() {
+        let cfg = Config::from_lookup(|key| (key == "LOG_LEVEL").then(|| "warn".to_string()))
+            .expect("warn config");
+        let args = build_web_args(&cfg);
+        let log_index = args
+            .iter()
+            .position(|arg| arg == "--log-level")
+            .expect("missing --log-level");
+        assert_eq!(args.get(log_index + 1).map(String::as_str), Some("warn"));
+    }
+
+    #[test]
+    fn health_logger_emits_bootstrap_and_periodic_summary() {
+        let (log, lines) = captured_logger(LogLevel::Info);
+        let start = Instant::now();
+        let mut health_logger = HealthLogger::new(start);
+
+        health_logger.observe(
+            &HealthReport::TorUnhealthy {
+                tor: tor_status(50, false),
+            },
+            start + Duration::from_secs(1),
+            &log,
+            Duration::from_secs(5),
+        );
+        health_logger.observe(
+            &HealthReport::healthy(tor_status(100, true)),
+            start + Duration::from_secs(2),
+            &log,
+            Duration::from_secs(5),
+        );
+        health_logger.observe(
+            &HealthReport::healthy(tor_status(100, true)),
+            start + Duration::from_secs(7),
+            &log,
+            Duration::from_secs(5),
+        );
+
+        let lines = lines.borrow();
+        assert_eq!(
+            lines.as_slice(),
+            [
+                "shallot: tor bootstrapped 100% (network_liveness=up)",
+                "shallot: health ok tor_bootstrap=100% network_liveness=up web=200",
+                "shallot: health ok tor_bootstrap=100% network_liveness=up web=200",
+            ]
+        );
+    }
+
+    #[test]
+    fn health_logger_respects_quiet_level_and_disabled_interval() {
+        let (log, lines) = captured_logger(LogLevel::Warn);
+        let start = Instant::now();
+        let mut health_logger = HealthLogger::new(start);
+        health_logger.observe(
+            &HealthReport::healthy(tor_status(100, true)),
+            start + Duration::from_secs(1),
+            &log,
+            Duration::from_secs(5),
+        );
+        assert!(lines.borrow().is_empty());
+
+        let (log, lines) = captured_logger(LogLevel::Info);
+        let mut health_logger = HealthLogger::new(start);
+        health_logger.observe(
+            &HealthReport::healthy(tor_status(100, true)),
+            start + Duration::from_secs(1),
+            &log,
+            Duration::ZERO,
+        );
+        health_logger.observe(
+            &HealthReport::healthy(tor_status(100, true)),
+            start + Duration::from_secs(60),
+            &log,
+            Duration::ZERO,
+        );
+        assert_eq!(
+            lines
+                .borrow()
+                .iter()
+                .filter(|line| line.contains("health ok"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn health_logger_logs_failure_transition_once() {
+        let (log, lines) = captured_logger(LogLevel::Info);
+        let start = Instant::now();
+        let mut health_logger = HealthLogger::new(start);
+        let healthy = HealthReport::healthy(tor_status(100, true));
+        let failed = HealthReport::WebUnhealthy {
+            tor: tor_status(100, true),
+            status: 503,
+        };
+        health_logger.observe(
+            &healthy,
+            start + Duration::from_secs(1),
+            &log,
+            Duration::ZERO,
+        );
+        health_logger.observe(
+            &failed,
+            start + Duration::from_secs(2),
+            &log,
+            Duration::ZERO,
+        );
+        health_logger.observe(
+            &failed,
+            start + Duration::from_secs(3),
+            &log,
+            Duration::ZERO,
+        );
+        let lines = lines.borrow();
+        assert_eq!(
+            lines.as_slice(),
+            [
+                "shallot: tor bootstrapped 100% (network_liveness=up)",
+                "shallot: health ok tor_bootstrap=100% network_liveness=up web=200",
+                "shallot: health check failed: web health check returned HTTP 503 at /health",
+            ]
+        );
+    }
+
+    #[test]
+    fn logger_filters_by_threshold() {
+        let (log, lines) = captured_logger(LogLevel::Error);
+        log.debug("debug");
+        log.info("info");
+        log.warn("warn");
+        log.error("error");
+        assert_eq!(lines.borrow().as_slice(), ["shallot: error"]);
+
+        let (log, lines) = captured_logger(LogLevel::Info);
+        log.debug("debug");
+        log.info("info");
+        log.warn("warn");
+        log.error("error");
+        assert_eq!(
+            lines.borrow().as_slice(),
+            ["shallot: info", "shallot: warn", "shallot: error"]
+        );
     }
 
     #[test]

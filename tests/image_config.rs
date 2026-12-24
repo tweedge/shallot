@@ -42,7 +42,7 @@ fn assert_directive(directive: &str, expected: &str) {
 #[test]
 fn default_torrc_matches_supervisor_contract() {
     assert_directive("RunAsDaemon", "0");
-    assert_directive("Log", "notice stdout");
+    assert_directive("Log", "warn stdout");
     assert_directive("DataDirectory", "/var/lib/tor");
     assert_directive("HiddenServiceDir", "/var/lib/tor/onion");
     assert_directive("HiddenServicePort", "80 127.0.0.1:8080");
@@ -151,9 +151,12 @@ fn container_workflow_runs_every_pr_and_invokes_labeled_proofs() {
         "pass \"supervisor /health returned 200",
         "pass \"service container healthy with read-only rootfs, dropped capabilities, and no-new-privileges\"",
         "direct_code\" != \"200\"",
-        "pass \"static-web-server served the test/hello-world page directly on loopback with security headers\"",
+        "pass \"static-web-server served the test/hello-world page directly on loopback with security headers and returned 404 for a missing file\"",
         "pass \"Tor data directory, onion keys, and auth cookie are owned by debian-tor with 0700/0600 modes and unreadable by www-data\"",
-        "grep -q 'Bootstrapped 100%'",
+        "grep -Fq 'shallot: tor bootstrapped 100%'",
+        "grep -Eq 'incoming request: method=GET uri=/$'",
+        "grep -Fq 'incoming request: method=GET uri=/missing'",
+        "grep -Fq 'method=GET uri=/missing status=404'",
         "pass \"onion service served the test/hello-world page through a separate Tor SOCKS client\"",
         "pass \"container exited 0 after SIGTERM\"",
     ] {

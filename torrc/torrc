@@ -16,9 +16,11 @@
 ## Keep ControlPort and any SocksPort on loopback only, or disabled.
 
 # Stay in the foreground; the supervisor owns the process lifecycle and
-# inherits stdout/stderr for container logs.
+# inherits stdout/stderr for container logs. Keep Tor to warnings and errors:
+# the supervisor reports bootstrap state and periodic health, so the
+# notice-level control connection messages from health polling stay quiet.
 RunAsDaemon 0
-Log notice stdout
+Log warn stdout
 
 # Scrub sensitive values from logs, refuse relay mode even if an ORPort,
 # ExtORPort, or DirPort is accidentally added, and never launch external

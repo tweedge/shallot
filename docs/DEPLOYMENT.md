@@ -32,15 +32,15 @@ For the read-only root filesystem and reduced-capability runtime flags used by C
 The maintainer-facing aliases (`1.2`, `1`, `latest`) and even full version tags are mutable registry tags. For reproducible consumers, pin an immutable digest. Resolve the multi-architecture index digest for a release tag with:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/tweedge/shallot:0.1.0
+docker buildx imagetools inspect ghcr.io/tweedge/shallot:0.2.0
 ```
 
-The `Digest:` line is the multi-architecture index digest, which is the value to pin for downstream images so Docker can select the right `linux/amd64` or `linux/arm64` image for the platform building or running the container. `docker buildx imagetools inspect ghcr.io/tweedge/shallot:0.1.0 --format '{{.Manifest.Digest}}'` prints just the index digest. This registry query is the preferred way to resolve a release digest. If you already pulled the image, `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/tweedge/shallot:0.1.0` normally shows the same multi-architecture index digest that the daemon recorded for the tag, though `RepoDigests` reflects what the daemon fetched and can contain multiple entries (or a platform manifest digest if you pulled by platform or digest), so prefer `imagetools inspect` when accuracy matters. GitHub also lists image digests on the package's version page and in the `ghcr.io/tweedge/shallot@sha256:...` reference printed by `docker pull`.
+The `Digest:` line is the multi-architecture index digest, which is the value to pin for downstream images so Docker can select the right `linux/amd64` or `linux/arm64` image for the platform building or running the container. `docker buildx imagetools inspect ghcr.io/tweedge/shallot:0.2.0 --format '{{.Manifest.Digest}}'` prints just the index digest. This registry query is the preferred way to resolve a release digest. If you already pulled the image, `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/tweedge/shallot:0.2.0` normally shows the same multi-architecture index digest that the daemon recorded for the tag, though `RepoDigests` reflects what the daemon fetched and can contain multiple entries (or a platform manifest digest if you pulled by platform or digest), so prefer `imagetools inspect` when accuracy matters. GitHub also lists image digests on the package's version page and in the `ghcr.io/tweedge/shallot@sha256:...` reference printed by `docker pull`.
 
 A downstream image can use the published image as its base, add site content and overrides, and pin both the version tag and the digest:
 
 ```dockerfile
-FROM ghcr.io/tweedge/shallot:0.1.0@sha256:<index-digest>
+FROM ghcr.io/tweedge/shallot:0.2.0@sha256:<index-digest>
 
 COPY site/ /srv/site/
 COPY torrc/torrc /etc/tor/torrc

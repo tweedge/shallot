@@ -17,6 +17,46 @@ pub const DEFAULT_WEB_ROOT: &str = "/srv/site";
 /// Upper bound for configurable durations to keep Instant arithmetic safe.
 pub const MAX_DURATION_SECONDS: u64 = 86_400 * 30;
 
+/// Log severity threshold shared by the supervisor and static-web-server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// Parse a case-insensitive log level name.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "error" => Some(Self::Error),
+            "warn" => Some(Self::Warn),
+            "info" => Some(Self::Info),
+            "debug" => Some(Self::Debug),
+            "trace" => Some(Self::Trace),
+            _ => None,
+        }
+    }
+
+    /// Lowercase name accepted by static-web-server and logged in diagnostics.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    /// True when a message at `message_level` should be emitted at this threshold.
+    pub fn allows(self, message_level: Self) -> bool {
+        message_level <= self
+    }
+}
+
 /// Error returned when an environment variable cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError {
@@ -52,9 +92,11 @@ pub struct Config {
     pub health_host: String,
     pub health_port: u16,
     pub check_interval: Duration,
+    pub health_log_interval: Duration,
     pub startup_grace: Duration,
     pub failure_threshold: u32,
     pub shutdown_timeout: Duration,
+    pub log_level: LogLevel,
     pub onion_hostname: Option<String>,
     pub onion_hostname_file: PathBuf,
 }
@@ -101,6 +143,19 @@ impl Config {
             get("CHECK_INTERVAL_SECONDS").as_deref(),
             5,
         )?;
+        let health_log_interval_seconds = parse_nonnegative_u64(
+            "HEALTH_LOG_INTERVAL_SECONDS",
+            get("HEALTH_LOG_INTERVAL_SECONDS").as_deref(),
+            300,
+        )?;
+        let log_level = match get("LOG_LEVEL") {
+            None => LogLevel::Info,
+            Some(raw) => LogLevel::parse(&raw).ok_or(ConfigError {
+                name: "LOG_LEVEL",
+                value: raw,
+                reason: "expected error, warn, info, debug, or trace",
+            })?,
+        };
         let startup_grace_seconds = parse_nonnegative_u64(
             "STARTUP_GRACE_SECONDS",
             get("STARTUP_GRACE_SECONDS").as_deref(),
@@ -146,9 +201,11 @@ impl Config {
             health_host,
             health_port,
             check_interval: Duration::from_secs(check_interval_seconds),
+            health_log_interval: Duration::from_secs(health_log_interval_seconds),
             startup_grace: Duration::from_secs(startup_grace_seconds),
             failure_threshold,
             shutdown_timeout: Duration::from_secs(shutdown_timeout_seconds),
+            log_level,
             onion_hostname,
             onion_hostname_file,
         })
@@ -324,9 +381,11 @@ mod tests {
         assert_eq!(cfg.health_host, "0.0.0.0");
         assert_eq!(cfg.health_port, 8081);
         assert_eq!(cfg.check_interval, Duration::from_secs(5));
+        assert_eq!(cfg.health_log_interval, Duration::from_secs(300));
         assert_eq!(cfg.startup_grace, Duration::from_secs(60));
         assert_eq!(cfg.failure_threshold, 3);
         assert_eq!(cfg.shutdown_timeout, Duration::from_secs(10));
+        assert_eq!(cfg.log_level, LogLevel::Info);
         assert_eq!(cfg.onion_hostname, None);
         assert_eq!(
             cfg.onion_hostname_file,
@@ -349,9 +408,11 @@ mod tests {
             ("HEALTH_HOST", "127.0.0.1"),
             ("HEALTH_PORT", "18081"),
             ("CHECK_INTERVAL_SECONDS", "1"),
+            ("HEALTH_LOG_INTERVAL_SECONDS", "30"),
             ("STARTUP_GRACE_SECONDS", "2"),
             ("FAILURE_THRESHOLD", "4"),
             ("SHUTDOWN_TIMEOUT_SECONDS", "3"),
+            ("LOG_LEVEL", "WARN"),
             ("ONION_HOSTNAME", "  ABCDEF.ONION. "),
             ("ONION_HOSTNAME_FILE", "/tmp/hostname"),
         ])
@@ -368,9 +429,11 @@ mod tests {
         assert_eq!(cfg.health_host, "127.0.0.1");
         assert_eq!(cfg.health_port, 18081);
         assert_eq!(cfg.check_interval, Duration::from_secs(1));
+        assert_eq!(cfg.health_log_interval, Duration::from_secs(30));
         assert_eq!(cfg.startup_grace, Duration::from_secs(2));
         assert_eq!(cfg.failure_threshold, 4);
         assert_eq!(cfg.shutdown_timeout, Duration::from_secs(3));
+        assert_eq!(cfg.log_level, LogLevel::Warn);
         assert_eq!(cfg.onion_hostname.as_deref(), Some("abcdef.onion"));
         assert_eq!(cfg.onion_hostname_file, PathBuf::from("/tmp/hostname"));
     }
@@ -410,15 +473,36 @@ mod tests {
             ("TOR_CONTROL_PORT", "70000"),
             ("HEALTH_PORT", "65536"),
             ("CHECK_INTERVAL_SECONDS", "0"),
+            ("HEALTH_LOG_INTERVAL_SECONDS", "-1"),
             ("STARTUP_GRACE_SECONDS", "-1"),
             ("FAILURE_THRESHOLD", "0"),
             ("SHUTDOWN_TIMEOUT_SECONDS", "0"),
+            ("LOG_LEVEL", "verbose"),
             ("CHECK_INTERVAL_SECONDS", "999999999999"),
+            ("HEALTH_LOG_INTERVAL_SECONDS", "999999999999"),
             ("STARTUP_GRACE_SECONDS", "999999999999"),
         ] {
             let err = config_from(&[(name, value)]).expect_err("should reject");
             assert_eq!(err.name, name);
         }
+    }
+
+    #[test]
+    fn log_levels_parse_case_insensitively_and_order_correctly() {
+        for (raw, expected) in [
+            ("error", LogLevel::Error),
+            ("WARN", LogLevel::Warn),
+            ("Info", LogLevel::Info),
+            ("debug", LogLevel::Debug),
+            (" trace ", LogLevel::Trace),
+        ] {
+            assert_eq!(LogLevel::parse(raw), Some(expected));
+        }
+        assert!(LogLevel::Error.allows(LogLevel::Error));
+        assert!(!LogLevel::Error.allows(LogLevel::Warn));
+        assert!(LogLevel::Info.allows(LogLevel::Info));
+        assert!(!LogLevel::Info.allows(LogLevel::Debug));
+        assert!(LogLevel::Trace.allows(LogLevel::Debug));
     }
 
     #[test]

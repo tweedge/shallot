@@ -15,9 +15,17 @@ Shallot is a small container image that serves a static site as a Tor onion serv
 The `shallot` binary runs as PID 1 and the container entrypoint. It starts Tor and static-web-server with inherited stdout/stderr and supervises both:
 
 - Tor defaults to `tor -f /etc/tor/torrc`.
-- static-web-server defaults to `static-web-server --host 127.0.0.1 --port 8080 --root /srv/site --health` plus the hardening flags described in [SECURITY.md](SECURITY.md).
+- static-web-server defaults to `static-web-server --host 127.0.0.1 --port 8080 --root /srv/site --health --log-level info` plus the hardening flags described in [SECURITY.md](SECURITY.md). The `--log-level` value follows `LOG_LEVEL`.
 
 Health is checked every `CHECK_INTERVAL_SECONDS`. Tor is healthy when the control port reports bootstrap progress `100` and network liveness `up`. The web server is healthy when `GET http://WEB_HOST:WEB_PORT/health` returns `200`. If `ONION_HOSTNAME` is set, the supervisor also verifies that the onion hostname file matches it.
+
+## Logging
+
+Logging is controlled by `LOG_LEVEL` (default `info`). The supervisor logs at the same threshold, and the threshold is also passed to static-web-server as `--log-level`, so successful and failed reads appear in the default log stream and can be made quieter (`warn`, `error`) or more verbose (`debug`, `trace`) from one setting.
+
+- Tor's default torrc uses `Log warn stdout`. Tor warnings and errors appear, while the notice-level control connection messages caused by health polling stay quiet.
+- The supervisor logs `shallot: tor bootstrapped 100%` when Tor reaches full bootstrap, `shallot: health ok ...` when health becomes healthy and every `HEALTH_LOG_INTERVAL_SECONDS` afterward, and warnings on transitions to unhealthy. Per-check debug lines appear at `debug`; `HEALTH_LOG_INTERVAL_SECONDS=0` disables the periodic summary.
+- static-web-server logs `incoming request` and error-page warnings at `info`, including successful and failed reads. Its `/health` probes are only logged at `debug`.
 
 The supervisor exposes an HTTP health server on `HEALTH_HOST:HEALTH_PORT`:
 

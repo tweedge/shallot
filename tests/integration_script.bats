@@ -9,6 +9,7 @@ setup() {
   mkdir -p "$fakebin" "$state"
   export FAKE_STATE="$state"
   unset FAKE_VERIFY_FAIL FAKE_DIRECT_STATUS FAKE_EXIT_CODE FAKE_TOR_BOOTSTRAPPED FAKE_HEALTH_FAIL FAKE_ONION_FAIL FAKE_MISSING_HEADER FAKE_KEY_READABLE
+  unset FAKE_HEALTH_SUMMARIES FAKE_WEB_REQUEST_LOG FAKE_WEB_MISSING_LOG FAKE_WEB_404_WARN FAKE_CONTROL_LOG FAKE_MISSING_STATUS
 
   cat >"$fakebin/docker" <<'DOCKER'
 #!/usr/bin/env bash
@@ -52,6 +53,10 @@ case "${1:-}" in
           printf 'x-frame-options: DENY\r\nx-content-type-options: nosniff\r\ncontent-security-policy: frame-ancestors '\''self'\''\r\n'
         fi
         printf 'content-type: text/html; charset=utf-8\r\n'
+        exit 0
+      fi
+      if [[ "$args" == *"http://127.0.0.1:8080/missing"* ]]; then
+        printf '%s' "${FAKE_MISSING_STATUS:-404}"
         exit 0
       fi
       status="${FAKE_DIRECT_STATUS:-200}"
@@ -98,9 +103,27 @@ case "${1:-}" in
     container="${@: -1}"
     if [[ "$container" == "shallot-it" ]]; then
       if [[ "${FAKE_TOR_BOOTSTRAPPED:-1}" == "1" ]]; then
-        echo "Dec 22 [notice] Bootstrapped 100% (done): Done"
+        echo "shallot: tor bootstrapped 100% (network_liveness=up)"
       fi
-      echo "shallot: health checks passing"
+      summaries="${FAKE_HEALTH_SUMMARIES:-2}"
+      if [[ "$summaries" -ge 1 ]]; then
+        echo "shallot: health ok tor_bootstrap=100% network_liveness=up web=200"
+      fi
+      if [[ "$summaries" -ge 2 ]]; then
+        echo "shallot: health ok tor_bootstrap=100% network_liveness=up web=200"
+      fi
+      if [[ "${FAKE_WEB_REQUEST_LOG:-1}" == "1" ]]; then
+        echo "2026-12-24T19:37:07Z INFO static_web_server::log_addr: incoming request: method=GET uri=/"
+      fi
+      if [[ "${FAKE_WEB_MISSING_LOG:-1}" == "1" ]]; then
+        echo "2026-12-24T19:37:08Z INFO static_web_server::log_addr: incoming request: method=GET uri=/missing"
+      fi
+      if [[ "${FAKE_WEB_404_WARN:-1}" == "1" ]]; then
+        echo "2026-12-24T19:37:08Z WARN static_web_server::error_page: method=GET uri=/missing status=404 error=\"Not Found\""
+      fi
+      if [[ "${FAKE_CONTROL_LOG:-0}" == "1" ]]; then
+        echo "Dec 24 [notice] New control connection opened from 127.0.0.1."
+      fi
     else
       echo "client tor log"
     fi
@@ -192,9 +215,9 @@ run_integration_script() {
   [[ "$output" == *"PASS: default torrc validated with tor --verify-config"* ]]
   [[ "$output" == *"PASS: supervisor /health returned 200"* ]]
   [[ "$output" == *"PASS: service container healthy with read-only rootfs, dropped capabilities, and no-new-privileges"* ]]
-  [[ "$output" == *"PASS: static-web-server served the test/hello-world page directly on loopback with security headers"* ]]
+  [[ "$output" == *"PASS: static-web-server served the test/hello-world page directly on loopback with security headers and returned 404 for a missing file"* ]]
   [[ "$output" == *"PASS: Tor data directory, onion keys, and auth cookie are owned by debian-tor with 0700/0600 modes and unreadable by www-data"* ]]
-  [[ "$output" == *"PASS: Tor bootstrapped 100% and reported a valid v3 onion hostname"* ]]
+  [[ "$output" == *"PASS: supervisor logged Tor bootstrap and periodic health, static-web-server logged successful and 404 requests, and control-port notices are suppressed; onion hostname:"* ]]
   [[ "$output" == *"PASS: onion service served the test/hello-world page through a separate Tor SOCKS client"* ]]
   [[ "$output" == *"PASS: container exited 0 after SIGTERM"* ]]
   [[ "$output" == *"All integration test steps passed."* ]]
@@ -235,7 +258,7 @@ run_integration_script() {
   [[ "$output" == *"direct web probe status: 503"* ]]
   [[ "$output" == *"direct web probe body: probe error body"* ]]
   [[ "$output" == *"diagnostics: service container logs"* ]]
-  [[ "$output" == *"Bootstrapped 100% (done): Done"* ]]
+  [[ "$output" == *"shallot: tor bootstrapped 100% (network_liveness=up)"* ]]
   [[ "$output" == *"diagnostics: client container logs"* ]]
   [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
 }
@@ -253,7 +276,54 @@ run_integration_script() {
   export FAKE_TOR_BOOTSTRAPPED=0
   run run_integration_script
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Bootstrapped 100%"* ]]
-  [[ "$output" == *"FAIL: Tor logs do not contain 'Bootstrapped 100%"* ]]
+  [[ "$output" == *"FAIL: supervisor logs do not contain Tor bootstrap completion"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "missing periodic healthy summaries fail explicitly" {
+  export FAKE_HEALTH_SUMMARIES=1
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: supervisor logs do not contain periodic healthy summaries"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "missing successful request log fails explicitly" {
+  export FAKE_WEB_REQUEST_LOG=0
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: static-web-server logs do not contain a successful request"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "missing failed request log fails explicitly" {
+  export FAKE_WEB_MISSING_LOG=0
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: static-web-server logs do not contain a failed request"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "missing 404 warning fails explicitly" {
+  export FAKE_WEB_404_WARN=0
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: static-web-server logs do not contain a 404 warning"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "control-port notices fail the default log proof" {
+  export FAKE_CONTROL_LOG=1
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: service logs contain control-port connection notices"* ]]
+  [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
+}
+
+@test "missing-file probe status is checked explicitly" {
+  export FAKE_MISSING_STATUS=503
+  run run_integration_script
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL: direct loopback probe of a missing static file returned HTTP 503"* ]]
   [ "$(grep -c '^rm shallot-it$' "$state/rm-calls")" -ge 2 ]
 }

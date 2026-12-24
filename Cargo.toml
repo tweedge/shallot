@@ -1,6 +1,6 @@
 [package]
 name = "shallot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Supervisor and healthchecker for a static Tor onion service container"
 license = "MIT"

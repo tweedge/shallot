@@ -270,6 +270,7 @@ struct RunningSupervisor {
     child: Child,
     health_port: u16,
     dir: PathBuf,
+    log_path: PathBuf,
 }
 
 impl RunningSupervisor {
@@ -283,6 +284,8 @@ impl RunningSupervisor {
     ) -> Self {
         let cookie_file = dir.join("control_auth_cookie");
         fs::write(&cookie_file, FAKE_TOR_COOKIE).expect("write cookie");
+        let log_path = dir.join("supervisor.log");
+        let log_file = fs::File::create(&log_path).expect("create supervisor log");
         let mut health_port = free_port();
         let mut command = Command::new(BINARY);
         command
@@ -303,7 +306,7 @@ impl RunningSupervisor {
             .env("ONION_HOSTNAME", "")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::from(log_file));
         for (key, value) in extra_env {
             command.env(key, value);
         }
@@ -329,7 +332,12 @@ impl RunningSupervisor {
             child,
             health_port,
             dir: dir.to_path_buf(),
+            log_path,
         }
+    }
+
+    fn logs(&self) -> String {
+        fs::read_to_string(&self.log_path).unwrap_or_default()
     }
 
     fn wait_with_timeout(&mut self, timeout: Duration) -> ExitStatus {
@@ -514,6 +522,104 @@ fn healthy_supervisor_serves_200_and_exits_zero_on_sigterm() {
     assert!(
         wait_for_pid_exit(&web_pid, Duration::from_secs(5)),
         "web child was not stopped"
+    );
+}
+
+#[test]
+fn healthy_supervisor_logs_bootstrap_and_periodic_health() {
+    let dir = TempDir::new("health-logs");
+    let (_tor, web_port, tor_port, tor_pid, web_pid) = setup_fakes(dir.path(), 100, true, true);
+    let tor_bin = write_sleeper_script(dir.path(), "fake-tor", &tor_pid);
+    let web_bin = write_sleeper_script(dir.path(), "fake-web", &web_pid);
+
+    let mut supervisor = RunningSupervisor::start(
+        dir.path(),
+        &tor_bin,
+        &web_bin,
+        tor_port,
+        web_port,
+        &[
+            ("CHECK_INTERVAL_SECONDS", "1".to_string()),
+            ("HEALTH_LOG_INTERVAL_SECONDS", "1".to_string()),
+        ],
+    );
+
+    assert!(
+        wait_for_status(
+            supervisor.health_port,
+            "/health",
+            200,
+            Duration::from_secs(15)
+        ),
+        "health endpoint never reported 200"
+    );
+    thread::sleep(Duration::from_millis(2300));
+    supervisor.send_signal(rustix::process::Signal::TERM);
+    let status = supervisor.wait_with_timeout(Duration::from_secs(10));
+    assert!(
+        status.success(),
+        "expected clean exit after SIGTERM, got {status}"
+    );
+
+    let logs = supervisor.logs();
+    assert!(
+        logs.contains("shallot: tor bootstrapped 100% (network_liveness=up)"),
+        "missing bootstrap log: {logs}"
+    );
+    let summaries = logs
+        .matches("shallot: health ok tor_bootstrap=100% network_liveness=up web=200")
+        .count();
+    assert!(summaries >= 2, "missing periodic health logs: {logs}");
+    assert!(
+        !logs.contains("New control connection opened"),
+        "unexpected control-port log: {logs}"
+    );
+}
+
+#[test]
+fn warn_log_level_suppresses_info_logs() {
+    let dir = TempDir::new("warn-logs");
+    let (_tor, web_port, tor_port, tor_pid, web_pid) = setup_fakes(dir.path(), 100, true, true);
+    let tor_bin = write_sleeper_script(dir.path(), "fake-tor", &tor_pid);
+    let web_bin = write_sleeper_script(dir.path(), "fake-web", &web_pid);
+
+    let mut supervisor = RunningSupervisor::start(
+        dir.path(),
+        &tor_bin,
+        &web_bin,
+        tor_port,
+        web_port,
+        &[
+            ("LOG_LEVEL", "warn".to_string()),
+            ("HEALTH_LOG_INTERVAL_SECONDS", "1".to_string()),
+        ],
+    );
+
+    assert!(
+        wait_for_status(
+            supervisor.health_port,
+            "/health",
+            200,
+            Duration::from_secs(15)
+        ),
+        "health endpoint never reported 200"
+    );
+    thread::sleep(Duration::from_millis(1200));
+    supervisor.send_signal(rustix::process::Signal::TERM);
+    let status = supervisor.wait_with_timeout(Duration::from_secs(10));
+    assert!(
+        status.success(),
+        "expected clean exit after SIGTERM, got {status}"
+    );
+
+    let logs = supervisor.logs();
+    assert!(
+        !logs.contains("shallot: health ok"),
+        "info health summary logged at warn level: {logs}"
+    );
+    assert!(
+        !logs.contains("shallot: tor bootstrapped"),
+        "info bootstrap log logged at warn level: {logs}"
     );
 }
 
