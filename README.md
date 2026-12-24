@@ -39,6 +39,7 @@ To build the image from source instead, see [Development](docs/DEVELOPMENT.md). 
 - Persist onion keys: mount a volume at `/var/lib/tor`. Back up `/var/lib/tor/onion` (especially `hs_ed25519_secret_key`) securely; losing it changes the `.onion` address.
 - Assert the onion hostname: set `ONION_HOSTNAME=yourhostname.onion` and the supervisor verifies `/var/lib/tor/onion/hostname` matches on every health check.
 - Delay restart on slow networks: set `STARTUP_GRACE_SECONDS` (default `60`) so the supervisor does not exit before Tor bootstrap completes.
+- Tune log verbosity: `LOG_LEVEL` (default `info`) controls both supervisor and static-web-server logs, including request activity; use `warn` or `error` for quieter logs and `debug` or `trace` for more detail. `HEALTH_LOG_INTERVAL_SECONDS` (default `300`) controls periodic healthy summaries.
 - Keep the health endpoint private: the default `HEALTH_HOST=0.0.0.0` exists for Fly orchestration. For plain `docker run`, publish on loopback or set `HEALTH_HOST=127.0.0.1`.
 - Override Tor settings: mount or `COPY` your own torrc to `/etc/tor/torrc`. Keep the control and hidden service contract paths documented in [Configuration](docs/CONFIG.md), and see [Security](docs/SECURITY.md) and [Performance](docs/PERFORMANCE.md) before changing Tor options such as single onion mode.
 

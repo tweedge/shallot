@@ -4,9 +4,9 @@ This page covers what CI verifies, what each test suite owns, and how to run the
 
 ## Test suites
 
-- `src/*.rs` unit tests: configuration parsing, HTTP health client parsing, health server endpoints, Tor control protocol parsing and SAFECOOKIE helpers, health tracker rules.
+- `src/*.rs` unit tests: configuration parsing, log levels, HTTP health client parsing, health server endpoints, Tor control protocol parsing and SAFECOOKIE helpers, health tracker rules, and health/log transition logging.
 - `tests/supervisor.rs`: integration tests with local fake Tor control and web servers; no Tor or static-web-server installation is required. Covers healthy startup and `/health` 200, `SIGTERM` exit 0, unhealthy grace/threshold exits, child crash exit, missing cookie, and onion hostname match/mismatch.
-- `tests/image_config.rs`: static checks for the default torrc contract, Dockerfile runtime contract and digest-pinned bases, the single exposed health port, and the container workflow and integration script proofs.
+- `tests/image_config.rs`: static checks for the default torrc contract, Dockerfile runtime contract and digest-pinned bases, the single exposed health port, and the container workflow and integration script log proofs.
 - `tests/integration_script.bats`: tests `scripts/integration-test.sh` with fake `docker` and `curl` binaries, including the failure diagnostics.
 
 ## Container integration test
@@ -19,7 +19,7 @@ This page covers what CI verifies, what each test suite owns, and how to run the
 - The service container runs with a read-only root filesystem, a noexec `/tmp` tmpfs, `no-new-privileges`, and the minimal capability set.
 - static-web-server responses include the security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: frame-ancestors 'self'`).
 - Tor data directory, onion directory, cookie, and onion secret key have `0700`/`0600` modes owned by `debian-tor`, and `www-data` cannot read the onion secret key.
-- Tor is up: the control auth cookie exists, the onion hostname is a valid 56-character v3 `.onion` address, Tor logs contain `Bootstrapped 100%`, and the supervisor logs health checks passing.
+- Tor is up: the control auth cookie exists, the onion hostname is a valid 56-character v3 `.onion` address, the supervisor logs Tor bootstrap completion and periodic healthy summaries, and static-web-server logs successful and failed reads.
 - A separate Tor SOCKS client fetches the same test/hello-world page through the onion service end to end.
 - The supervisor `/health` endpoint remains `200` after the onion fetch, and the container exits `0` on `SIGTERM`.
 

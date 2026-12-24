@@ -4,13 +4,13 @@ This page covers what shallot hardens by default, how Tor control authentication
 
 ## Defaults
 
-The default torrc in `torrc/torrc` is a minimally modified Tor configuration for one onion service. It runs in the foreground with notice logs to stdout and sets `SafeLogging 1`, `ClientOnly 1` (never relay even if an ORPort is accidentally configured), `NoExec 1` (never launch helper executables), `DataDirectory /var/lib/tor`, `HiddenServiceDir /var/lib/tor/onion`, `HiddenServicePort 80 127.0.0.1:8080`, a loopback-only control port `127.0.0.1:9051` with cookie authentication at `/var/lib/tor/control_auth_cookie`, and `SocksPort 0`.
+The default torrc in `torrc/torrc` is a minimally modified Tor configuration for one onion service. It runs in the foreground with warning-and-error logs to stdout and sets `SafeLogging 1`, `ClientOnly 1` (never relay even if an ORPort is accidentally configured), `NoExec 1` (never launch helper executables), `DataDirectory /var/lib/tor`, `HiddenServiceDir /var/lib/tor/onion`, `HiddenServicePort 80 127.0.0.1:8080`, a loopback-only control port `127.0.0.1:9051` with cookie authentication at `/var/lib/tor/control_auth_cookie`, and `SocksPort 0`.
 
 The default is not a single onion service. `HiddenServiceSingleHopMode` and `HiddenServiceNonAnonymousMode` are not enabled, because single onion mode trades away service-side location anonymity. See [PERFORMANCE.md](PERFORMANCE.md) for the latency tradeoff and how to opt in as a downstream image.
 
 Tor's `Sandbox 1` syscall sandbox is not enabled: it requires Tor built with seccomp support and has not been verified in CI containers on both supported architectures. It remains a candidate follow-up.
 
-The supervisor passes explicit static-web-server hardening flags: `--security-headers` (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: frame-ancestors 'self'`), `--directory-listing=false`, `--ignore-hidden-files=true`, and `--disable-symlinks=true`.
+The supervisor passes explicit static-web-server hardening flags: `--security-headers` (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: frame-ancestors 'self'`), `--directory-listing=false`, `--ignore-hidden-files=true`, `--disable-symlinks=true`, and `--log-level` from `LOG_LEVEL`.
 
 ## Tor control authentication
 

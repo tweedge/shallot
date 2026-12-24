@@ -120,6 +120,7 @@ docker run -d --name "$service_container" --network "$network" \
   --cap-add=SETGID \
   --cap-add=SETUID \
   -e STARTUP_GRACE_SECONDS=300 \
+  -e HEALTH_LOG_INTERVAL_SECONDS=1 \
   -p 127.0.0.1:8081:8081 \
   -v "$volume:/var/lib/tor" \
   -v "$workdir/site:/srv/site:ro" \
@@ -175,7 +176,16 @@ for header in \
     fail "static-web-server response missing security header: $header"
   fi
 done
-pass "static-web-server served the test/hello-world page directly on loopback with security headers"
+missing_code="$(docker run --rm --network "container:${service_container}" "$probe_image" \
+  -sS --connect-timeout 3 --max-time 10 -o /dev/null -w '%{http_code}' \
+  http://127.0.0.1:8080/missing 2>"$workdir/missing-stderr")" || {
+  cat "$workdir/missing-stderr" >&2 || true
+  fail "direct loopback probe of a missing static file failed"
+}
+if [ "$missing_code" != "404" ]; then
+  fail "direct loopback probe of a missing static file returned HTTP $missing_code"
+fi
+pass "static-web-server served the test/hello-world page directly on loopback with security headers and returned 404 for a missing file"
 
 # --- Step 4: Tor is actually up ------------------------------------------
 echo "=== Step 4: Tor is actually up (cookie, onion hostname, bootstrap 100%) ==="
@@ -197,27 +207,45 @@ if ! [[ "$hostname" =~ ^[a-z2-7]{56}\.onion$ ]]; then
   fail "onion hostname is not a valid 56-character v3 onion address: ${hostname:-<empty>}"
 fi
 
-# Confirm Tor itself logged bootstrap completion and the supervisor reported
-# both Tor and static-web-server healthy. Poll briefly so a slow log driver
-# does not make a healthy container look broken.
-tor_logs=""
+# Confirm the supervisor logged Tor bootstrap completion and periodic health,
+# static-web-server logged successful and failed reads, and the control-port
+# polling notices stay out of the default logs. Poll briefly so a slow log
+# driver does not make a healthy container look broken.
+service_logs=""
+health_ok_count=0
 logs_ok=0
 for _ in $(seq 1 15); do
-  tor_logs="$(docker logs "$service_container" 2>&1 || true)"
-  if grep -q 'Bootstrapped 100%' <<<"$tor_logs" \
-    && grep -q 'shallot: health checks passing' <<<"$tor_logs"; then
+  service_logs="$(docker logs "$service_container" 2>&1 || true)"
+  health_ok_count="$(grep -Fc 'shallot: health ok ' <<<"$service_logs" || true)"
+  if grep -Fq 'shallot: tor bootstrapped 100%' <<<"$service_logs" \
+    && [ "$health_ok_count" -ge 2 ] \
+    && grep -Eq 'incoming request: method=GET uri=/$' <<<"$service_logs" \
+    && grep -Fq 'incoming request: method=GET uri=/missing' <<<"$service_logs" \
+    && grep -Fq 'method=GET uri=/missing status=404' <<<"$service_logs"; then
     logs_ok=1
     break
   fi
   sleep 2
 done
 if [ "$logs_ok" != "1" ]; then
-  if ! grep -q 'Bootstrapped 100%' <<<"$tor_logs"; then
-    fail "Tor logs do not contain 'Bootstrapped 100%'"
+  if ! grep -Fq 'shallot: tor bootstrapped 100%' <<<"$service_logs"; then
+    fail "supervisor logs do not contain Tor bootstrap completion"
   fi
-  fail "supervisor logs do not contain 'shallot: health checks passing'"
+  if [ "$health_ok_count" -lt 2 ]; then
+    fail "supervisor logs do not contain periodic healthy summaries"
+  fi
+  if ! grep -Eq 'incoming request: method=GET uri=/$' <<<"$service_logs"; then
+    fail "static-web-server logs do not contain a successful request"
+  fi
+  if ! grep -Fq 'incoming request: method=GET uri=/missing' <<<"$service_logs"; then
+    fail "static-web-server logs do not contain a failed request"
+  fi
+  fail "static-web-server logs do not contain a 404 warning"
 fi
-pass "Tor bootstrapped 100% and reported a valid v3 onion hostname: $hostname"
+if grep -Fq 'New control connection opened' <<<"$service_logs"; then
+  fail "service logs contain control-port connection notices"
+fi
+pass "supervisor logged Tor bootstrap and periodic health, static-web-server logged successful and 404 requests, and control-port notices are suppressed; onion hostname: $hostname"
 
 # --- Step 5: onion fetch through a separate Tor SOCKS client -------------
 echo "=== Step 5: fetch test/hello-world content through the onion service ==="

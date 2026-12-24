@@ -1239,7 +1239,7 @@
       "why": "Pattern linters and syntax checkers do not answer semantic questions about shell or workflow YAML, and no single workflow scanner covers the known weakness classes (Fares, Gamage, Baudry, arXiv:2601.14455)."
     }
   ],
-  "generated": "2026-12-22T02:03:10+00:00",
+  "generated": "2026-12-24T19:54:27+00:00",
   "grade": {
     "advisory": {
       "fail": 2,

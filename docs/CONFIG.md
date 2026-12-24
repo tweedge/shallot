@@ -17,6 +17,8 @@ Every shallot setting comes from the environment. Empty values are treated as un
 - `HEALTH_HOST` (default `0.0.0.0`): health server bind address. The default is needed for Fly orchestration; for plain `docker run`, publish the port on loopback or set `HEALTH_HOST=127.0.0.1` to keep it off other interfaces.
 - `HEALTH_PORT` (default `8081`): health server bind port.
 - `CHECK_INTERVAL_SECONDS` (default `5`): time between health checks.
+- `HEALTH_LOG_INTERVAL_SECONDS` (default `300`): how often to emit a healthy summary while healthy. `0` disables periodic summaries; bootstrap and state changes are still logged.
+- `LOG_LEVEL` (default `info`): logging threshold shared by the supervisor and static-web-server. Values are `error`, `warn`, `info`, `debug`, and `trace`. `info` shows static-web-server request activity and health summaries; `warn` and `error` are quieter, and `debug` and `trace` are more verbose. Tor and static-web-server continue to run regardless of this setting.
 - `STARTUP_GRACE_SECONDS` (default `60`): grace period before repeated failures can cause a nonzero exit. May be `0`.
 - `FAILURE_THRESHOLD` (default `3`): consecutive failed checks required to become fatal after the grace period.
 - `SHUTDOWN_TIMEOUT_SECONDS` (default `10`): time to wait after `SIGTERM` before sending `SIGKILL` to children.
@@ -37,7 +39,7 @@ The default torrc is `/etc/tor/torrc` in the image, copied from `torrc/torrc`. A
 
 If you move the cookie file, update `TOR_CONTROL_COOKIE_FILE` to match. If you move the hidden service directory and use `ONION_HOSTNAME`, update `ONION_HOSTNAME_FILE`. Keep control and SOCKS listeners on loopback or disabled. Keep `CookieAuthentication 1` enabled: the supervisor authenticates with `SAFECOOKIE`, and Tor has no torrc option that disables the legacy `COOKIE` method server-side. The supervisor never uses legacy `COOKIE` and will not fall back to it.
 
-The shipped torrc also sets `RunAsDaemon 0`, `Log notice stdout`, `SafeLogging 1`, `ClientOnly 1`, `NoExec 1`, `DataDirectory /var/lib/tor`, and `SocksPort 0`. It deliberately leaves `HiddenServiceSingleHopMode` and `HiddenServiceNonAnonymousMode` off, and does not enable `Sandbox 1`. See [SECURITY.md](SECURITY.md) for why, and [PERFORMANCE.md](PERFORMANCE.md) before enabling single onion mode.
+The shipped torrc also sets `RunAsDaemon 0`, `Log warn stdout`, `SafeLogging 1`, `ClientOnly 1`, `NoExec 1`, `DataDirectory /var/lib/tor`, and `SocksPort 0`. Tor logs warnings and errors while the supervisor reports bootstrap state and periodic health, so the control-port connection notices from health polling stay out of the default log stream. The torrc deliberately leaves `HiddenServiceSingleHopMode` and `HiddenServiceNonAnonymousMode` off, and does not enable `Sandbox 1`. See [SECURITY.md](SECURITY.md) for why, and [PERFORMANCE.md](PERFORMANCE.md) before enabling single onion mode.
 
 To override the torrc in a consuming image:
 
