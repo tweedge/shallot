@@ -5,7 +5,7 @@ edition = "2021"
 description = "Supervisor and healthchecker for a static Tor onion service container"
 license = "MIT"
 repository = "https://github.com/tweedge/shallot"
-rust-version = "1.85"
+rust-version = "1.88"
 
 [[bin]]
 name = "shallot"
