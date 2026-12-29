@@ -1,7 +1,7 @@
 //! Tor control protocol health checks over TCP with SAFECOOKIE authentication.
 
 use crate::config::{normalize_hostname, Config};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::ffi::OsStr;
 use std::fs;
@@ -208,7 +208,8 @@ fn hex_decode_32(value: &str) -> Result<[u8; 32], String> {
         }
     }
     let mut out = [0u8; 32];
-    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for (index, pair) in pairs.iter().enumerate() {
         let hi =
             nibble(pair[0]).ok_or_else(|| "invalid hex digit in tor control reply".to_string())?;
         let lo =
